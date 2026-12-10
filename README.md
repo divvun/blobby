@@ -29,6 +29,18 @@ on macOS), or in `BLOBBY_CONFIG_DIR` when that is set. `blobby logout` ends it.
 
 The server's GitHub App must have **Enable Device Flow** turned on in its settings.
 
+## Downloading
+
+```sh
+blobby download sme takes/2026 notes.txt --to ./data
+blobby download sme --to ./sme
+```
+
+Each file lands at its path in the store below `--to`, the current directory by default. A file
+is moved into place only once its BLAKE3 hash matches the one recorded when it was uploaded.
+Existing files are never replaced: one that matches is skipped, so an interrupted download can be
+run again, and one that differs is reported.
+
 ## Reading a store with other tools
 
 `blobby token <store>` prints a link that reads the whole store until it expires, after the

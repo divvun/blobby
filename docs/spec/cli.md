@@ -33,3 +33,11 @@
 
 > [spec:blobby:req:cli.rm]
 > `blobby rm <store> <path>...` MUST delete each path, in the order given, through `DELETE api/v1/stores/<store>/files/<path>`, naming each deleted path on standard error. It MUST refuse to start when any path is not a valid `BlobPath`, and MUST stop at the first path the server refuses, naming that path.
+
+## Moving files
+
+> [spec:blobby:req:cli.read-link]
+> The subcommands that read files MUST read through a read link the server gives them at `POST api/v1/stores/<store>/links`, and MUST ask for a new one before a request when the one they hold has less than a minute left. They MUST NOT print a link.
+
+> [spec:blobby:req:cli.download]
+> `blobby download <store> [<path>...] [--to <dir>]` MUST download each file at a named path and every file below it, or the whole store when no path is named, to `<dir>/<blob path>`, `<dir>` being the current directory by default. It MUST fail without downloading anything when a named path holds nothing. Each file MUST be written to a temporary file in its destination's directory and moved into place only when its BLAKE3 hash agrees with the `blake3` the listing gave, and without replacing anything that appeared there meanwhile; a file that fails is removed. A file the listing gave no hash MUST be downloaded with a warning that it could not be checked. A destination that already exists MUST be left alone: skipped when its hash agrees with the listing, and reported as a conflict otherwise. A stored name that is not a valid `BlobPath` MUST be reported and skipped. It MUST say on standard error what it downloaded, skipped, and could not download, and fail when any file could not be downloaded.

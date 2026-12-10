@@ -12,9 +12,11 @@ rule_versions (
     {id api.public-url, version 0}
     {id api.redaction, version 0}
     {id cli, version 0}
+    {id cli.download, version 0}
     {id cli.login.device, version 0}
     {id cli.login.exchange, version 0}
     {id cli.logout, version 0}
+    {id cli.read-link, version 0}
     {id cli.rm, version 0}
     {id cli.server, version 0}
     {id cli.session.file, version 0}
@@ -175,6 +177,16 @@ impl_evidence (
         {id http.uploads, version 0}
         {id startup.containers, version 0}
         {id startup.database, version 0}
+    )}
+    {id cli.download, covered_rules (
+        cli.download
+        cli.read-link
+    ), covered_claims (
+        {impl_name main, rule cli.download}
+        {impl_name main, rule cli.read-link}
+    ), rule_versions_seen (
+        {id cli.download, version 0}
+        {id cli.read-link, version 0}
     )}
     {id cli.login, covered_rules (
         api.public-url

@@ -168,20 +168,39 @@ impl Blobby {
 
     /// Stores `contents` at `path` in `sme`, bypassing the API.
     pub async fn put(&self, path: &BlobPath, contents: &[u8]) {
+        let hash = Blake3Hash::of_reader(contents).unwrap();
+        self.put_recording(path, contents, Some(hash)).await;
+    }
+
+    /// Stores `contents` at `path` in `sme` with `recorded` as its `blake3` metadata, right or
+    /// wrong, or with none.
+    pub async fn put_recording(
+        &self,
+        path: &BlobPath,
+        contents: &[u8],
+        recorded: Option<Blake3Hash>,
+    ) {
         let link = self
             .account
             .upload_link(&self.sme, path, Timestamp::now() + LINK_LIFETIME)
             .unwrap();
+        let Some(recorded) = recorded else {
+            let response = reqwest::Client::new()
+                .put(link.url().clone())
+                .header("x-ms-version", "2021-08-06")
+                .header("x-ms-blob-type", "BlockBlob")
+                .body(contents.to_vec())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CREATED);
+            return;
+        };
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("blob");
         std::fs::write(&file, contents).unwrap();
         Blobs::default()
-            .upload_file(
-                link.url(),
-                path,
-                &file,
-                Blake3Hash::of_reader(contents).unwrap(),
-            )
+            .upload_file(link.url(), path, &file, recorded)
             .await
             .unwrap();
     }

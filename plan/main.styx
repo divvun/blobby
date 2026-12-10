@@ -402,7 +402,18 @@ children (
             {
                 id cli.download
                 title "Download files and directories, verifying blake3 hashes"
+                implements {
+                    main ([spec:blobby:req:cli.download] [spec:blobby:req:cli.read-link])
+                }
                 deps (cli.token storage.blobs)
+                log (
+                    {
+                        at 2026-12-10T12:47:10.206948Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

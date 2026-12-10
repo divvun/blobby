@@ -4,6 +4,7 @@ pub mod client;
 pub mod device;
 pub mod session;
 pub mod store;
+pub mod transfer;
 
 use std::io::Write;
 
@@ -38,6 +39,12 @@ pub enum CliError {
     Output(#[from] std::io::Error),
     #[error("the blobby server sent a link that names no container")]
     NoContainer,
+    #[error("nothing is stored at {0}")]
+    NothingAt(BlobPath),
+    #[error(transparent)]
+    Blob(#[from] blobby_azure::BlobError),
+    #[error("{failed} of {total} files failed")]
+    Incomplete { failed: usize, total: usize },
     #[error("could not delete {path}")]
     Delete {
         path: BlobPath,

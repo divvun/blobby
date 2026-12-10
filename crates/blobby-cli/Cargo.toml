@@ -11,19 +11,20 @@ name = "blobby"
 path = "src/main.rs"
 
 [dependencies]
+blobby-azure.workspace = true
 blobby-core.workspace = true
 clap.workspace = true
 dirs.workspace = true
+futures-util.workspace = true
 jiff.workspace = true
 reqwest = { workspace = true, features = ["form", "json"] }
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 url.workspace = true
 
 [dev-dependencies]
-futures-util.workspace = true
 poem.workspace = true
-tempfile.workspace = true

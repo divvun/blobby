@@ -1,10 +1,11 @@
-use std::{error::Error as _, io, process::ExitCode};
+use std::{error::Error as _, io, path::PathBuf, process::ExitCode};
 
 use blobby_cli::{
     CliError, login, logout,
     session::SessionStore,
     signed_in,
     store::{self, LinkFormat},
+    transfer,
 };
 use blobby_core::{BlobPath, StoreName};
 use clap::{Parser, Subcommand};
@@ -35,6 +36,15 @@ enum Command {
         #[arg(long, value_enum, default_value_t)]
         format: LinkFormat,
     },
+    /// Download files and folders, or a whole store, checking each file's BLAKE3 hash
+    Download {
+        store: StoreName,
+        /// Files and folders to download; the whole store when none is named
+        paths: Vec<BlobPath>,
+        /// The directory to download into
+        #[arg(long, default_value = ".")]
+        to: PathBuf,
+    },
     /// Delete files from a store, which only administrators may do
     Rm {
         store: StoreName,
@@ -58,6 +68,10 @@ async fn run(args: Args) -> Result<(), CliError> {
         Command::Token { store, format } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             store::token(&signed_in, &store, format, &mut io::stdout(), &mut out).await
+        }
+        Command::Download { store, paths, to } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            transfer::download(&signed_in, &store, &paths, &to, &mut out).await
         }
         Command::Rm { store, paths } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;

@@ -7,8 +7,9 @@ use blobby_cli::{
     session::{SessionStore, StoredSession},
     signed_in,
     store::{self, LinkFormat},
+    transfer::download,
 };
-use blobby_core::{BlobPath, StoreName, api::ErrorCode};
+use blobby_core::{Blake3Hash, BlobPath, StoreName, api::ErrorCode};
 use jiff::{SignedDuration, Timestamp};
 use secrecy::SecretString;
 use support::{
@@ -167,5 +168,144 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
             row("delete", Some("sme"), Some("b.wav")),
             row("delete", Some("sme"), Some("c.wav")),
         ]
+    );
+}
+
+fn partials_below(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            found.extend(partials_below(&entry.path()));
+        } else if entry.file_name().to_string_lossy().ends_with(".partial") {
+            found.push(entry.path());
+        }
+    }
+    found
+}
+
+// [spec:blobby:req:cli.download/test]
+// [spec:blobby:req:cli.read-link/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn downloads_check_hashes_and_never_replace_files() {
+    let blobby = blobby().await;
+    blobby.put(&path("takes/one.wav"), b"take one").await;
+    blobby.put(&path("takes/2026/two.wav"), b"take two").await;
+    blobby.put(&path("notes.txt"), b"notes").await;
+    blobby
+        .put_recording(&path("old/unhashed.wav"), b"old", None)
+        .await;
+    let user = github_user();
+    let cli = Cli::new(&blobby, "speech-sme", &user).await;
+    let sme = name("sme");
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path();
+
+    let mut notes = Vec::new();
+    download(&cli.signed_in, &sme, &[path("takes")], to, &mut notes)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(to.join("takes/one.wav")).unwrap(),
+        b"take one"
+    );
+    assert_eq!(
+        std::fs::read(to.join("takes/2026/two.wav")).unwrap(),
+        b"take two"
+    );
+    assert!(!to.join("notes.txt").exists());
+    let notes = String::from_utf8(notes).unwrap();
+    assert!(
+        notes.ends_with("2 downloaded, 0 already there, 0 failed\n"),
+        "{notes}"
+    );
+    assert!(!notes.contains("sig="), "{notes}");
+
+    let mut notes = Vec::new();
+    download(
+        &cli.signed_in,
+        &sme,
+        &[path("takes/one.wav")],
+        to,
+        &mut notes,
+    )
+    .await
+    .unwrap();
+    assert!(
+        String::from_utf8(notes)
+            .unwrap()
+            .contains("1 already there")
+    );
+
+    std::fs::write(to.join("takes/one.wav"), b"edited").unwrap();
+    let conflict = download(&cli.signed_in, &sme, &[path("takes")], to, &mut Vec::new()).await;
+    assert!(
+        matches!(
+            conflict,
+            Err(CliError::Incomplete {
+                failed: 1,
+                total: 2
+            })
+        ),
+        "{conflict:?}"
+    );
+    assert_eq!(std::fs::read(to.join("takes/one.wav")).unwrap(), b"edited");
+
+    let missing = download(
+        &cli.signed_in,
+        &sme,
+        &[path("notes.txt"), path("nothing")],
+        to,
+        &mut Vec::new(),
+    )
+    .await;
+    assert!(matches!(&missing, Err(CliError::NothingAt(at)) if at.as_str() == "nothing"));
+    assert!(
+        !to.join("notes.txt").exists(),
+        "nothing downloads when a path is wrong"
+    );
+
+    let whole = tempfile::tempdir().unwrap();
+    let mut notes = Vec::new();
+    download(&cli.signed_in, &sme, &[], whole.path(), &mut notes)
+        .await
+        .unwrap();
+    let notes = String::from_utf8(notes).unwrap();
+    assert!(
+        notes.contains("old/unhashed.wav has no recorded BLAKE3 hash"),
+        "{notes}"
+    );
+    assert!(
+        notes.ends_with("4 downloaded, 0 already there, 0 failed\n"),
+        "{notes}"
+    );
+    assert_eq!(
+        std::fs::read(whole.path().join("old/unhashed.wav")).unwrap(),
+        b"old"
+    );
+
+    let wrong = Blake3Hash::of_reader(&b"something else"[..]).unwrap();
+    blobby
+        .put_recording(&path("bad/tampered.wav"), b"tampered", Some(wrong))
+        .await;
+    let mut notes = Vec::new();
+    let tampered = download(&cli.signed_in, &sme, &[path("bad")], to, &mut notes).await;
+    assert!(matches!(
+        tampered,
+        Err(CliError::Incomplete { failed: 1, .. })
+    ));
+    assert!(
+        String::from_utf8(notes)
+            .unwrap()
+            .contains("arrived with BLAKE3")
+    );
+    assert!(!to.join("bad/tampered.wav").exists());
+    assert_eq!(partials_below(to), Vec::<std::path::PathBuf>::new());
+    assert!(
+        blobby
+            .audited(&user.login)
+            .await
+            .contains(&row("read_link", Some("sme"), None))
     );
 }
