@@ -372,6 +372,7 @@ dependencies = [
  "getrandom 0.4.4",
  "indicatif",
  "jiff 1.1.1",
+ "ndesign-dioxus",
  "pgorm",
  "poem",
  "reqwest",
@@ -1051,6 +1052,7 @@ dependencies = [
  "dioxus-html",
  "dioxus-signals",
  "dioxus-stores",
+ "dioxus-web",
  "subsecond",
 ]
 
@@ -1697,6 +1699,12 @@ name = "futures-task"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+
+[[package]]
+name = "futures-timer"
+version = "3.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 
 [[package]]
 name = "futures-util"
@@ -2586,6 +2594,16 @@ name = "mutants"
 version = "0.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc0287524726960e07b119cebd01678f852f147742ae0d925e6a520dca956126"
+
+[[package]]
+name = "ndesign-dioxus"
+version = "0.1.0"
+dependencies = [
+ "dioxus",
+ "futures-timer",
+ "wasm-bindgen",
+ "web-sys",
+]
 
 [[package]]
 name = "nix"

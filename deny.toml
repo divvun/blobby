@@ -74,6 +74,13 @@ license-files = [
     { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
 ]
 
+# ndesign does not license what it generates ([spec:nd:req:packaging.licence]): an exported
+# package carries the terms of the project that vendors it, here blobby's own.
+[[licenses.clarify]]
+crate = "ndesign-dioxus"
+expression = "Apache-2.0 OR MIT"
+license-files = []
+
 [bans]
 multiple-versions = "warn"
 wildcards = "warn"

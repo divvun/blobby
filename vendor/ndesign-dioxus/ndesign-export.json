@@ -1,0 +1,12 @@
+{
+  "generator": "ndesign 0.1.0",
+  "target": "dioxus",
+  "revision": "45e79b6990a98abaf2a3526915d026249219726d",
+  "dirty": false,
+  "themes": [
+    "borealium"
+  ],
+  "default_theme": "borealium",
+  "web_fonts": "self-host",
+  "command": "ndesign export dioxus --themes borealium --default-theme borealium --web-fonts=self-host <destination>"
+}

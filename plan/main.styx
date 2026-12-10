@@ -616,6 +616,16 @@ children (
                     }
                 )
             }
+
+            {
+                id web.design
+                title "Draw the web viewer with ndesign's borealium components, served from the binary"
+                kind @feat
+                implements {
+                    main ([spec:blobby:req:web.theme])
+                }
+                deps (web.paths)
+            }
         )
     }
 )

@@ -17,6 +17,23 @@ handles the audio itself, and tools such as azcopy, rclone, and DVC work with th
 | [`blobby-cli`](crates/blobby-cli) | The `blobby` command people and scripts use |
 | [`blobby-test-support`](crates/blobby-test-support) | Stand-ins for GitHub and connections to the Docker test services, for tests and local trials; never published |
 
+## The web viewer's look
+
+The viewer draws its pages with [ndesign](https://github.com/necessary-nu/ndesign)'s Dioxus
+components in the `borealium` theme. They are exported into `vendor/ndesign-dioxus`, which is
+generated: never edit it. To update it, run the export from an ndesign checkout at a revision
+that has been pushed, then commit the result:
+
+```sh
+cd ../ndesign   # wherever ndesign is checked out
+cargo run -p ndesign-cli -- export dioxus --themes borealium "$BLOBBY/vendor/ndesign-dioxus"
+```
+
+`ndesign-export.json` records the revision and command; `export --check` with the same arguments
+confirms the vendored copy matches. blobby builds the package without its `dx-assets` and
+`markdown` features and serves its stylesheets and fonts itself, from the binary. ndesign does
+not license what it generates, so the vendored package carries blobby's own terms.
+
 ## Trying it on your own machine
 
 `scripts/dev.sh` runs the whole server locally against throwaway PostgreSQL and Azurite

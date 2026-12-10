@@ -79,6 +79,7 @@ rule_versions (
     {id web.login.start, version 0}
     {id web.logout, version 0}
     {id web.playback, version 1}
+    {id web.theme, version 0}
 )
 
 derived_priorities (
@@ -107,6 +108,7 @@ derived_priorities (
     {id storage.blobs, priority 3, derived_at 2026-12-10T09:49:23.993996Z}
     {id storage.sas, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
     {id web.browse, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
+    {id web.design, priority 9, derived_at 2026-12-10T17:09:38.269592Z}
     {id web.login, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
     {id web.paths, priority 8, derived_at 2026-12-10T13:06:51.469884Z}
     {id web.playback, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
@@ -407,6 +409,13 @@ impl_evidence (
         {impl_name main, rule storage.blobs.list-level}
     ), rule_versions_seen (
         {id storage.blobs.list-level, version 0}
+    )}
+    {id web.design, covered_rules (
+        web.theme
+    ), covered_claims (
+        {impl_name main, rule web.theme}
+    ), rule_versions_seen (
+        {id web.theme, version 0}
     )}
     {id web.login, covered_rules (
         web

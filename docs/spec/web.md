@@ -28,3 +28,8 @@ The web viewer lets people sign in through GitHub in a browser, browse the store
 
 > [spec:blobby:req:web.playback+1]
 > `GET /files/<store>/<path>`, `<path>` being the blob path with each segment percent-encoded, MUST treat someone signed out, a store that is not configured, and a store the caller may not read as a store's listing does, and MUST answer 400 for a path that is not a valid `BlobPath`. Otherwise it MUST write a `read_link` audit row naming the store and path, then redirect with 303 and `Cache-Control: no-store` to a read link for that one blob that lasts the configured link lifetime. When the row cannot be written it MUST answer 503 and give no link. A listing MUST link each file whose name is a valid `BlobPath` to this address, and give each file whose content type is `audio/...` a player whose source is this address and which loads nothing until it is played.
+
+## Look
+
+> [spec:blobby:req:web.theme]
+> The viewer MUST draw its pages with the components of ndesign's Dioxus package in the `borealium` theme, exported by `ndesign export` into `vendor/ndesign-dioxus` and built without its `dx-assets` and `markdown` features. It MUST serve that package's stylesheets and fonts from the server binary, below `/assets/ndesign/`, and link the stylesheets through frosh's fingerprinted URLs, so a page loads nothing from another site.

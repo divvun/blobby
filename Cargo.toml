@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor/ndesign-dioxus"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +25,7 @@ dirs = "7.0.0"
 frosh = { git = "https://github.com/necessary-nu/frosh", rev = "607a2df782aadfa8f13222462cd3b92769f29b0b", default-features = false }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
+ndesign-dioxus = { path = "vendor/ndesign-dioxus", default-features = false }
 indicatif = "0.18.6"
 hmac = "0.13.0"
 jiff = "1.1.1"

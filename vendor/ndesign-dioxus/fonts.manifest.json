@@ -1,0 +1,67 @@
+{
+  "faces": [
+    {
+      "dest": "assets/fonts/inter-400.woff2",
+      "family": "Inter",
+      "fontsource": "inter",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.3.0",
+      "weight": 400
+    },
+    {
+      "dest": "assets/fonts/inter-600.woff2",
+      "family": "Inter",
+      "fontsource": "inter",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.3.0",
+      "weight": 600
+    },
+    {
+      "dest": "assets/fonts/inter-700.woff2",
+      "family": "Inter",
+      "fontsource": "inter",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.3.0",
+      "weight": 700
+    },
+    {
+      "dest": "assets/fonts/noto-sans-400.woff2",
+      "family": "Noto Sans",
+      "fontsource": "noto-sans",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.2.10",
+      "weight": 400
+    },
+    {
+      "dest": "assets/fonts/noto-sans-500.woff2",
+      "family": "Noto Sans",
+      "fontsource": "noto-sans",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.2.10",
+      "weight": 500
+    },
+    {
+      "dest": "assets/fonts/noto-sans-600.woff2",
+      "family": "Noto Sans",
+      "fontsource": "noto-sans",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.2.10",
+      "weight": 600
+    },
+    {
+      "dest": "assets/fonts/noto-sans-700.woff2",
+      "family": "Noto Sans",
+      "fontsource": "noto-sans",
+      "format": "woff2",
+      "style": "normal",
+      "version": "5.2.10",
+      "weight": 700
+    }
+  ]
+}

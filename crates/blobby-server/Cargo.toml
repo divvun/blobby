@@ -15,6 +15,7 @@ dioxus.workspace = true
 frosh.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
+ndesign-dioxus.workspace = true
 pgorm.workspace = true
 poem.workspace = true
 reqwest.workspace = true

@@ -10,8 +10,10 @@ use crate::{
     web,
 };
 
-/// The API and the web viewer, which find sessions through the same middleware.
+/// The API and the web viewer, which find sessions through the same middleware, and the
+/// viewer's stylesheets and fonts.
 // [spec:blobby:def:web]
+// [spec:blobby:req:web.theme]
 // [spec:blobby:req:http.auth]
 pub fn app<V, M>(state: Arc<AppState<V, M>>) -> impl Endpoint<Output = Response>
 where
@@ -26,8 +28,13 @@ where
             ..SessionMiddlewareConfig::default()
         },
     );
-    Route::new()
+    let pages = Route::new()
         .nest_no_strip("/api", api::routes(state.clone()))
         .nest("/", web::app(state).into_endpoint())
-        .with(sessions)
+        .with(sessions);
+    // The look is served on its own, so its file checks see only asset paths and asset
+    // requests need no session.
+    Route::new()
+        .nest_no_strip("/assets/ndesign", web::assets_app().into_endpoint())
+        .nest("/", pages)
 }

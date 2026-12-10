@@ -307,9 +307,12 @@ async fn signing_out_ends_the_session() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the session ended");
 }
 
-/// The `href` of the first link whose text is `text`, unescaped.
+/// The `href` of the first link whose text is `text`, as ndesign's `Link` draws it or as a
+/// plain anchor, unescaped.
 fn link_to(body: &str, text: &str) -> Option<String> {
-    let text_at = body.find(&format!(">{text}</a>"))?;
+    let text_at = body
+        .find(&format!(">{text}</span></a>"))
+        .or_else(|| body.find(&format!(">{text}</a>")))?;
     let start = body[..text_at].rfind("href=\"")? + "href=\"".len();
     let end = start + body[start..].find('"')?;
     Some(body[start..end].replace("&amp;", "&"))
@@ -343,7 +346,7 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     assert_eq!(top.status, StatusCode::OK, "{}", top.body);
     assert!(top.body.contains("<title>sme · blobby</title>"));
     for name in ["a.wav", "b.wav", "notes.txt"] {
-        assert!(top.body.contains(&format!(">{name}</a>")), "{}", top.body);
+        assert!(link_to(&top.body, name).is_some(), "{name}: {}", top.body);
     }
     let notes_hash = Blake3Hash::of_reader(&b"notes"[..]).unwrap().to_string();
     assert!(top.body.contains(&format!(r#"title="{notes_hash}""#)));
@@ -356,7 +359,7 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     assert_eq!(top.body.matches(r#"aria-current="page""#).count(), 1);
     assert!(
         top.body
-            .contains(r#"aria-current="false" data-current="false">More files</a>"#),
+            .contains(r#"aria-current="false" data-current="false"><span class="nd-link__content">More files</span></a>"#),
         "{}",
         top.body
     );
@@ -376,21 +379,24 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     assert!(
         folder
             .body
-            .contains(r#"<a href="/stores/sme" data-ancestor="true" aria-current="true">sme</a>"#)
+            .contains(r#"href="/stores/sme/takes" aria-label="takes" aria-current="page""#),
+        "the folder's own crumb is the current page: {}",
+        folder.body
     );
-    assert!(folder.body.contains(
-        r#"<a href="/stores/sme/takes" data-current="true" aria-current="page">takes</a>"#
-    ));
+    assert!(
+        !folder.body.contains(r#"aria-current=" "#),
+        "no joined tokens"
+    );
     assert_eq!(folder.body.matches(r#"aria-current="page""#).count(), 1);
     assert_eq!(
         link_to(&folder.body, "2026/").as_deref(),
         Some("/stores/sme/takes/2026")
     );
-    assert!(folder.body.contains(">two.wav</a>"));
+    assert!(link_to(&folder.body, "two.wav").is_some());
     assert!(folder.body.contains(">2.9 KiB<"), "{}", folder.body);
 
     let deeper = browser.get(&blobby, "/stores/sme/takes/2026/").await;
-    assert!(deeper.body.contains(">one.wav</a>"));
+    assert!(link_to(&deeper.body, "one.wav").is_some());
     assert_eq!(
         link_to(&deeper.body, "takes").as_deref(),
         Some("/stores/sme/takes")
@@ -483,4 +489,61 @@ async fn recordings_play_through_one_audited_blob_link() {
         "same sessions, no audit"
     );
     assert!(page.location.is_none());
+}
+
+// [spec:blobby:req:web.theme/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn pages_load_their_look_from_the_server() {
+    let blobby = blobby().await;
+    let home = Browser::default().get(&blobby, "/").await;
+    assert!(home.body.contains(r#"class="nd-nav-bar"#), "{}", home.body);
+    assert!(
+        !home.body.contains("=\"http"),
+        "nothing loads from another site"
+    );
+
+    let marker = r#"<link rel="stylesheet" href=""#;
+    let sheets: Vec<&str> = home
+        .body
+        .match_indices(marker)
+        .map(|(at, _)| {
+            let start = at + marker.len();
+            &home.body[start..start + home.body[start..].find('"').unwrap()]
+        })
+        .collect();
+    assert_eq!(sheets.len(), 2, "{}", home.body);
+    let mut fonts = Vec::new();
+    for sheet in sheets {
+        assert!(sheet.starts_with("/assets/ndesign/"), "{sheet}");
+        assert!(sheet.contains("?__frosh="), "{sheet} is fingerprinted");
+        let response = blobby.client.get(sheet).send().await;
+        response.assert_status_is_ok();
+        response.assert_content_type("text/css; charset=utf-8");
+        response.assert_header("cache-control", "public, max-age=31536000, immutable");
+        let css = response.0.into_body().into_string().await.unwrap();
+        for (at, _) in css.match_indices("url(\"./fonts/") {
+            let start = at + "url(\"./".len();
+            fonts.push(css[start..start + css[start..].find('"').unwrap()].to_owned());
+        }
+    }
+    assert!(
+        fonts.iter().any(|font| font.starts_with("fonts/inter-")),
+        "{fonts:?}"
+    );
+    assert!(
+        fonts
+            .iter()
+            .any(|font| font.starts_with("fonts/noto-sans-")),
+        "{fonts:?}"
+    );
+    for font in fonts {
+        let response = blobby
+            .client
+            .get(format!("/assets/ndesign/{font}"))
+            .send()
+            .await;
+        response.assert_status_is_ok();
+        response.assert_content_type("font/woff2");
+    }
 }
