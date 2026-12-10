@@ -149,7 +149,18 @@ children (
             {
                 id access.config
                 title "Server configuration: stores, teams, GitHub App, Azure, and Postgres"
+                implements {
+                    main ([spec:blobby:def:config] [spec:blobby:req:config.secrets] [spec:blobby:req:config.validation])
+                }
                 deps (core.names)
+                log (
+                    {
+                        at 2026-12-10T09:57:40.892317Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

@@ -13,6 +13,7 @@ handles the audio itself, and tools such as azcopy, rclone, and DVC work with th
 | --- | --- |
 | [`blobby-core`](crates/blobby-core) | Store names, blob paths, manifests, and the API types the server and CLI share |
 | [`blobby-azure`](crates/blobby-azure) | Signed container links and blob calls against Azure Blob Storage |
+| [`blobby-server`](crates/blobby-server) | The server: GitHub login, team permissions, and link signing; see [`blobby.example.styx`](blobby.example.styx) for its configuration |
 
 ## License
 

@@ -1,0 +1,20 @@
+[package]
+name = "blobby-server"
+description = "Signs blobby store links for people GitHub vouches for"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+blobby-azure.workspace = true
+blobby-core.workspace = true
+jiff.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_styx.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

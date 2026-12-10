@@ -1,0 +1,34 @@
+// Example blobby-server configuration. Secrets live in the files named here, never inline;
+// relative paths are resolved against this file's directory.
+
+listen 0.0.0.0:8080
+public_url https://blobby.example.org
+
+// How long a signed store link lasts. At most 1440 (24 hours).
+link_lifetime_minutes 60
+
+database_url_file /run/secrets/blobby-database-url
+
+azure {
+    account blobbyspeech
+    key_file /run/secrets/blobby-azure-key
+    // endpoint http://127.0.0.1:10000/devstoreaccount1   // Azurite, for local development
+}
+
+github {
+    // The GitHub App: its OAuth client ID and secret, its private key, and its installation in org.
+    client_id Iv23liExample
+    client_secret_file /run/secrets/blobby-github-client-secret
+    private_key_file /run/secrets/blobby-github-app.pem
+    installation_id 12345678
+    org giellalt
+    // Members of this team may read, upload to, and delete from every store.
+    admin_team speech-admins
+}
+
+// One store per language: its container, and the team whose members may read and upload.
+stores (
+    {name sme, container speech-sme, team speech-sme}
+    {name smj, container speech-smj, team speech-smj}
+    {name sma, container speech-sma, team speech-sma}
+)

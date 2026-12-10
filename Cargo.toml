@@ -10,12 +10,17 @@ repository = "https://github.com/divvun/blobby"
 
 [workspace.dependencies]
 base64 = "0.23.1"
+blobby-azure = { path = "crates/blobby-azure" }
+blobby-core = { path = "crates/blobby-core" }
 hmac = "0.13.0"
 jiff = "1.1.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 secrecy = "0.10.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_styx = "5.0.0-rc.5"
 sha2 = "0.11.3"
+tempfile = "3.20.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 unicode-normalization = "0.1.24"
-url = "2.5.9"
+url = { version = "2.5.9", features = ["serde"] }
