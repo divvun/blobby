@@ -274,14 +274,40 @@ children (
         children (
             {
                 id api.links
-                title "Issue store links after a permission check, with an audit record"
+                title "HTTP API: info, sessions, stores, and read and upload links, with an audit record"
+                implements {
+                    main (
+                        [spec:blobby:def:http]
+                        [spec:blobby:req:http.auth]
+                        [spec:blobby:req:http.session]
+                        [spec:blobby:req:http.stores]
+                        [spec:blobby:req:http.links]
+                        [spec:blobby:req:http.uploads]
+                        [spec:blobby:req:http.audit]
+                        [spec:blobby:req:startup.database]
+                        [spec:blobby:req:startup.containers]
+                    )
+                }
                 deps (storage.sas access.login access.teams)
+                log (
+                    {
+                        at 2026-12-10T10:27:00.095483Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {
                 id api.delete
                 title "Admin delete with an audit record"
-                deps (storage.blobs access.login access.teams)
+                deps (
+                    storage.blobs
+                    access.login
+                    access.teams
+                    api.links
+                )
             }
         )
     }

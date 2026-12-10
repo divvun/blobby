@@ -1,5 +1,5 @@
 -- blobby's PostgreSQL schema: the tables trapezia's stores use for users, their GitHub identities,
--- GitHub login flows, and sessions.
+-- GitHub login flows, and sessions, and blobby's audit record.
 CREATE EXTENSION IF NOT EXISTS citext;
 
 CREATE TABLE users (
@@ -39,3 +39,16 @@ CREATE TABLE sessions (
 );
 
 CREATE INDEX idx_sessions__expires_at ON sessions (expires_at);
+
+-- One row per login, issued link, and deletion. Rows outlive their users, so who did what stays known.
+CREATE TABLE audit_events (
+    id BIGSERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    github_login TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('login', 'read_link', 'upload_link', 'delete')),
+    store TEXT,
+    path TEXT
+);
+
+CREATE INDEX idx_audit_events__at ON audit_events (at);

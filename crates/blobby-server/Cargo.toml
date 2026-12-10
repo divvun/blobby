@@ -12,15 +12,20 @@ blobby-core.workspace = true
 chrono.workspace = true
 jiff.workspace = true
 pgorm.workspace = true
+poem.workspace = true
+reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 serde_styx.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 trapezia = { workspace = true, features = ["github", "poem"] }
 url.workspace = true
 
 [dev-dependencies]
+poem = { workspace = true, features = ["test"] }
 tempfile.workspace = true
-tokio.workspace = true
 uuid = { version = "1.29.0", features = ["v4"] }

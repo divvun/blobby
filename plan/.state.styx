@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-10T10:25:42.748649Z
+last_sync_at 2026-12-10T10:26:08.937356Z
 
 rule_versions (
     {id access.cache, version 0}
@@ -13,6 +13,13 @@ rule_versions (
     {id config, version 0}
     {id config.secrets, version 0}
     {id config.validation, version 0}
+    {id http, version 0}
+    {id http.audit, version 0}
+    {id http.auth, version 0}
+    {id http.links, version 0}
+    {id http.session, version 0}
+    {id http.stores, version 0}
+    {id http.uploads, version 0}
     {id login, version 0}
     {id login.exchange, version 0}
     {id login.logout, version 0}
@@ -24,6 +31,8 @@ rule_versions (
     {id names.blob-path, version 0}
     {id names.local-path, version 0}
     {id names.store, version 0}
+    {id startup.containers, version 0}
+    {id startup.database, version 0}
     {id storage.account, version 1}
     {id storage.blobs, version 0}
     {id storage.blobs.addressing, version 0}
@@ -111,6 +120,37 @@ impl_evidence (
         {id access.cache, version 0}
         {id access.permissions, version 0}
         {id access.rules, version 0}
+    )}
+    {id api.links, covered_rules (
+        http
+        http.audit
+        http.auth
+        http.links
+        http.session
+        http.stores
+        http.uploads
+        startup.containers
+        startup.database
+    ), covered_claims (
+        {impl_name main, rule http}
+        {impl_name main, rule http.audit}
+        {impl_name main, rule http.auth}
+        {impl_name main, rule http.links}
+        {impl_name main, rule http.session}
+        {impl_name main, rule http.stores}
+        {impl_name main, rule http.uploads}
+        {impl_name main, rule startup.containers}
+        {impl_name main, rule startup.database}
+    ), rule_versions_seen (
+        {id http, version 0}
+        {id http.audit, version 0}
+        {id http.auth, version 0}
+        {id http.links, version 0}
+        {id http.session, version 0}
+        {id http.stores, version 0}
+        {id http.uploads, version 0}
+        {id startup.containers, version 0}
+        {id startup.database, version 0}
     )}
     {id core.api, covered_rules (
         api

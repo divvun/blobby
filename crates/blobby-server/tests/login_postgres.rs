@@ -1,71 +1,23 @@
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
-};
+mod support;
+
+use std::sync::Arc;
 
 use blobby_azure::ContainerName;
 use blobby_core::StoreName;
 use blobby_server::{
     config::StoreConfig,
-    login::{Login, LoginError, Sessions, TokenVerifier},
-    permissions::{MembershipSource, PermissionError, TeamPermissions},
+    login::{Login, LoginError, Sessions},
+    permissions::TeamPermissions,
 };
 use pgorm::Connection as _;
+use support::{FakeTeams, FakeVerifier, github_user};
 use trapezia::{
-    github::{GitHubUser, GitHubUserId},
+    github::GitHubUser,
     session::SessionBackend as _,
     user::{NewUser, PgUsers, UserStore as _},
     username::ascii::AsciiUsername,
     web::session::SessionToken,
 };
-
-#[derive(Clone, Default)]
-struct FakeVerifier {
-    tokens: Arc<Mutex<HashMap<String, GitHubUser>>>,
-}
-
-impl FakeVerifier {
-    fn issue(&self, token: &str, user: &GitHubUser) {
-        self.tokens
-            .lock()
-            .unwrap()
-            .insert(token.to_owned(), user.clone());
-    }
-}
-
-impl TokenVerifier for FakeVerifier {
-    async fn verify(&self, token: &str) -> Result<GitHubUser, LoginError> {
-        if token == "github-is-down" {
-            return Err(LoginError::Unavailable("GitHub is down".into()));
-        }
-        self.tokens
-            .lock()
-            .unwrap()
-            .get(token)
-            .cloned()
-            .ok_or(LoginError::InvalidToken)
-    }
-}
-
-#[derive(Clone, Default)]
-struct FakeTeams {
-    members: Arc<Mutex<HashSet<(String, String)>>>,
-}
-
-impl MembershipSource for FakeTeams {
-    async fn is_active_member(
-        &self,
-        _org: &str,
-        team: &str,
-        login: &str,
-    ) -> Result<bool, PermissionError> {
-        Ok(self
-            .members
-            .lock()
-            .unwrap()
-            .contains(&(team.to_owned(), login.to_owned())))
-    }
-}
 
 struct Harness {
     verifier: FakeVerifier,
@@ -77,8 +29,7 @@ struct Harness {
 }
 
 fn harness() -> Harness {
-    let database_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL must be set");
-    let pool = pgorm::connect(database_url.parse::<pgorm::Config>().unwrap());
+    let pool = support::pool();
     let verifier = FakeVerifier::default();
     let teams = FakeTeams::default();
     let permissions = Arc::new(TeamPermissions::new(
@@ -107,24 +58,9 @@ fn harness() -> Harness {
     }
 }
 
-/// A GitHub account no other test uses.
-fn github_user() -> GitHubUser {
-    let id = uuid::Uuid::new_v4();
-    let number = i64::from_be_bytes(id.as_bytes()[..8].try_into().unwrap()) & i64::MAX;
-    GitHubUser {
-        id: GitHubUserId::new(number.max(1)).unwrap(),
-        login: format!("user-{}", &id.simple().to_string()[..12]),
-        name: None,
-    }
-}
-
 impl Harness {
     fn member(&self, user: &GitHubUser) {
-        self.teams
-            .members
-            .lock()
-            .unwrap()
-            .insert(("speech-sme".to_owned(), user.login.clone()));
+        self.teams.join("speech-sme", &user.login);
     }
 
     async fn users_named(&self, login: &str) -> i64 {

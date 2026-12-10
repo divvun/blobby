@@ -1,5 +1,8 @@
 //! Signs blobby store links for people GitHub vouches for.
 
+pub mod api;
+pub mod audit;
 pub mod config;
 pub mod login;
 pub mod permissions;
+pub mod startup;

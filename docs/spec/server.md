@@ -47,3 +47,34 @@
 
 > [spec:blobby:req:login.logout]
 > `Login::logout(session_id)` MUST expire the session, so its token stops working at once.
+
+## HTTP API
+
+> [spec:blobby:def:http]
+> `api::routes(state)` is the server's Poem endpoint, serving the URLs `blobby_core::api::Endpoints` builds. `AppState<V, M>` holds what the routes use: the `Login`, the `TeamPermissions`, the session store, the storage `Account` and `Blobs`, the stores, the link lifetime, the `Audit`, and the `ServerInfo`. Errors are `ApiError` JSON: `BadRequest` with status 400, `Unauthorized` 401, `Forbidden` 403, `NotFound` 404, `Conflict` 409, and `Unavailable` 503.
+
+> [spec:blobby:req:http.auth]
+> Every route except `GET api/v1/info` and `POST api/v1/session` MUST require a session, presented as `Authorization: Bearer trapezia_session.v1.<id>`, and MUST answer `Unauthorized` without one.
+
+> [spec:blobby:req:http.session]
+> `POST api/v1/session` MUST exchange the `SessionRequest`'s GitHub token through `Login::exchange`, answering the `SessionResponse`, or `Unauthorized` for `InvalidToken`, `Forbidden` for `NoStores`, `Conflict` for `UsernameTaken`, and `Unavailable` for `Unavailable`. `DELETE api/v1/session` MUST end the session that made the request and answer 204.
+
+> [spec:blobby:req:http.stores]
+> `GET api/v1/stores` MUST answer the stores the caller may read, with what they may do in each.
+
+> [spec:blobby:req:http.links]
+> `POST api/v1/stores/<store>/links` MUST answer `NotFound` for a store that is not configured and `Forbidden` when the caller may not read it. Otherwise it MUST answer a read link for the store's container that lasts the configured link lifetime.
+
+> [spec:blobby:req:http.uploads]
+> `POST api/v1/stores/<store>/uploads` MUST answer `NotFound` for a store that is not configured, `Forbidden` when the caller may not upload to it, and `Conflict` when something is already stored at the requested path. Otherwise it MUST answer an upload link for that one path, lasting the configured link lifetime.
+
+> [spec:blobby:req:http.audit]
+> Before answering with a link, a session, or a deletion, the server MUST write an audit row to PostgreSQL recording when, the user, the GitHub login, the action (`login`, `read_link`, `upload_link`, or `delete`), the store, and the path where there is one. When the row cannot be written, the request MUST fail with `Unavailable` and return no link.
+
+## Startup
+
+> [spec:blobby:req:startup.database]
+> The server MUST connect to PostgreSQL over TLS 1.3 with trapezia's hybrid post-quantum connector, verifying the server's certificate against Mozilla's roots, unless the database URL sets `sslmode=disable`. It MUST treat `sslmode=prefer`, the default, as `require`, so a connection never falls back to plaintext.
+
+> [spec:blobby:req:startup.containers]
+> At startup the server MUST create, through a container-creation link, each configured store's container that does not exist yet, and MUST refuse to start when one can neither be created nor be found to exist.
