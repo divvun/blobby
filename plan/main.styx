@@ -373,7 +373,18 @@ children (
             {
                 id cli.rm
                 title "Delete files as an admin"
+                implements {
+                    main ([spec:blobby:req:cli.rm])
+                }
                 deps (cli.login api.delete)
+                log (
+                    {
+                        at 2026-12-10T12:38:42.992499Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

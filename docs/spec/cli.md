@@ -28,3 +28,8 @@
 
 > [spec:blobby:req:cli.token]
 > `blobby token <store>` MUST ask the server for a read link to the store at `POST api/v1/stores/<store>/links` and print it alone on one line of standard output, which carries nothing else, and say when it expires on standard error. `--format` chooses the form: `url`, the default, is the signed container URL, as azcopy takes it; `rclone` is an rclone remote, `:azureblob,sas_url='<url>':<container>`; and `connection-string` is `BlobEndpoint=<the URL without its container and query>;SharedAccessSignature=<the URL's query>`, as DVC's `connection_string` takes it.
+
+## Deleting
+
+> [spec:blobby:req:cli.rm]
+> `blobby rm <store> <path>...` MUST delete each path, in the order given, through `DELETE api/v1/stores/<store>/files/<path>`, naming each deleted path on standard error. It MUST refuse to start when any path is not a valid `BlobPath`, and MUST stop at the first path the server refuses, naming that path.

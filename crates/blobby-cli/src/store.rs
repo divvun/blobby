@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use blobby_core::StoreName;
+use blobby_core::{BlobPath, StoreName};
 use url::Url;
 
 use crate::{CliError, SignedIn};
@@ -58,6 +58,28 @@ pub async fn token(
         "This link reads {store} until {}. Anyone who has it can read the store until then.",
         link.expires_at
     )?;
+    Ok(())
+}
+
+/// Deletes `paths` from `store` in order, stopping at the first the server refuses.
+// [spec:blobby:req:cli.rm]
+pub async fn rm(
+    signed_in: &SignedIn,
+    store: &StoreName,
+    paths: &[BlobPath],
+    notes: &mut impl Write,
+) -> Result<(), CliError> {
+    for path in paths {
+        signed_in
+            .client
+            .delete(store, path)
+            .await
+            .map_err(|source| CliError::Delete {
+                path: path.clone(),
+                source,
+            })?;
+        writeln!(notes, "Deleted {path} from {store}")?;
+    }
     Ok(())
 }
 

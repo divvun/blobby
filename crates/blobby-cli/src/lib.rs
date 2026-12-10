@@ -7,7 +7,10 @@ pub mod store;
 
 use std::io::Write;
 
-use blobby_core::api::{ErrorCode, is_public_url};
+use blobby_core::{
+    BlobPath,
+    api::{ErrorCode, is_public_url},
+};
 use url::Url;
 
 use crate::{
@@ -35,6 +38,12 @@ pub enum CliError {
     Output(#[from] std::io::Error),
     #[error("the blobby server sent a link that names no container")]
     NoContainer,
+    #[error("could not delete {path}")]
+    Delete {
+        path: BlobPath,
+        #[source]
+        source: ClientError,
+    },
 }
 
 fn public(url: Url) -> Result<Url, CliError> {

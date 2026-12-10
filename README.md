@@ -47,6 +47,14 @@ dvc remote modify --local sme connection_string "$(blobby token sme --format con
 remotes accept. The links only read: uploads go through `blobby upload`, which never replaces a
 stored file.
 
+## Deleting
+
+Only members of the server's `admin_team` may delete, and every deletion is audited:
+
+```sh
+blobby rm sme takes/2026-01-07/broken.wav
+```
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)

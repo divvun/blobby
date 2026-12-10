@@ -1,5 +1,5 @@
 use blobby_core::{
-    StoreName,
+    BlobPath, StoreName,
     api::{
         ApiError, Endpoints, ErrorCode, LinkResponse, ServerInfo, SessionRequest, SessionResponse,
     },
@@ -104,5 +104,12 @@ impl Client {
     // [spec:blobby:req:cli.token]
     pub async fn read_link(&self, store: &StoreName) -> Result<LinkResponse, ClientError> {
         self.json(self.http.post(self.endpoints.links(store))).await
+    }
+
+    // [spec:blobby:req:cli.rm]
+    pub async fn delete(&self, store: &StoreName, path: &BlobPath) -> Result<(), ClientError> {
+        self.send(self.http.delete(self.endpoints.file(store, path)))
+            .await
+            .map(drop)
     }
 }

@@ -6,7 +6,7 @@ use blobby_cli::{
     signed_in,
     store::{self, LinkFormat},
 };
-use blobby_core::StoreName;
+use blobby_core::{BlobPath, StoreName};
 use clap::{Parser, Subcommand};
 use url::Url;
 
@@ -35,6 +35,12 @@ enum Command {
         #[arg(long, value_enum, default_value_t)]
         format: LinkFormat,
     },
+    /// Delete files from a store, which only administrators may do
+    Rm {
+        store: StoreName,
+        #[arg(required = true)]
+        paths: Vec<BlobPath>,
+    },
 }
 
 async fn run(args: Args) -> Result<(), CliError> {
@@ -52,6 +58,10 @@ async fn run(args: Args) -> Result<(), CliError> {
         Command::Token { store, format } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             store::token(&signed_in, &store, format, &mut io::stdout(), &mut out).await
+        }
+        Command::Rm { store, paths } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            store::rm(&signed_in, &store, &paths, &mut out).await
         }
     }
 }

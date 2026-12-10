@@ -105,3 +105,67 @@ async fn tokens_print_a_working_read_link() {
         ]
     );
 }
+
+// [spec:blobby:req:cli.rm/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn rm_deletes_in_order_and_stops_when_refused() {
+    let blobby = blobby().await;
+    for stored in ["a.wav", "b.wav", "c.wav"] {
+        blobby.put(&path(stored), b"RIFF").await;
+    }
+    let member = Cli::new(&blobby, "speech-sme", &github_user()).await;
+    let refused = store::rm(
+        &member.signed_in,
+        &name("sme"),
+        &[path("a.wav")],
+        &mut Vec::new(),
+    )
+    .await;
+    assert!(
+        matches!(&refused, Err(CliError::Delete { path, source }) if path.as_str() == "a.wav" && source.code() == Some(ErrorCode::Forbidden)),
+        "{refused:?}"
+    );
+    assert!(blobby.holds(&path("a.wav")).await);
+
+    let admin = github_user();
+    let cli = Cli::new(&blobby, "speech-admins", &admin).await;
+    let mut notes = Vec::new();
+    let stopped = store::rm(
+        &cli.signed_in,
+        &name("sme"),
+        &[path("a.wav"), path("never.wav"), path("c.wav")],
+        &mut notes,
+    )
+    .await;
+    assert!(
+        matches!(&stopped, Err(CliError::Delete { path, source }) if path.as_str() == "never.wav" && source.code() == Some(ErrorCode::NotFound)),
+        "{stopped:?}"
+    );
+    assert!(!blobby.holds(&path("a.wav")).await);
+    assert!(blobby.holds(&path("c.wav")).await, "deleting stopped");
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        "Deleted a.wav from sme\n"
+    );
+
+    store::rm(
+        &cli.signed_in,
+        &name("sme"),
+        &[path("b.wav"), path("c.wav")],
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    assert!(!blobby.holds(&path("b.wav")).await);
+    assert!(!blobby.holds(&path("c.wav")).await);
+    assert_eq!(
+        blobby.audited(&admin.login).await,
+        [
+            row("login", None, None),
+            row("delete", Some("sme"), Some("a.wav")),
+            row("delete", Some("sme"), Some("b.wav")),
+            row("delete", Some("sme"), Some("c.wav")),
+        ]
+    );
+}
