@@ -16,6 +16,7 @@ rule_versions (
     {id http, version 0}
     {id http.audit, version 0}
     {id http.auth, version 0}
+    {id http.delete, version 0}
     {id http.links, version 0}
     {id http.session, version 0}
     {id http.stores, version 0}
@@ -120,6 +121,13 @@ impl_evidence (
         {id access.cache, version 0}
         {id access.permissions, version 0}
         {id access.rules, version 0}
+    )}
+    {id api.delete, covered_rules (
+        http.delete
+    ), covered_claims (
+        {impl_name main, rule http.delete}
+    ), rule_versions_seen (
+        {id http.delete, version 0}
     )}
     {id api.links, covered_rules (
         http

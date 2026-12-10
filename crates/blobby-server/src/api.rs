@@ -1,6 +1,6 @@
 use std::{future::Future, sync::Arc};
 
-use blobby_azure::{Access, Account, Blobs};
+use blobby_azure::{Access, Account, Blobs, StoreLink};
 use blobby_core::{
     BlobPath,
     api::{
@@ -8,7 +8,9 @@ use blobby_core::{
     },
 };
 use jiff::{SignedDuration, Timestamp};
-use poem::{Endpoint, EndpointExt as _, Request, Response, Route, get, http::StatusCode, post};
+use poem::{
+    Endpoint, EndpointExt as _, Request, Response, Route, delete, get, http::StatusCode, post,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use trapezia::{
     session::SessionBackend as _,
@@ -143,6 +145,27 @@ impl<V: TokenVerifier, M: MembershipSource> AppState<V, M> {
     fn link_expiry(&self) -> Timestamp {
         Timestamp::now() + self.link_lifetime
     }
+
+    /// A short link for the server's own calls to storage, never handed to a caller.
+    fn own_link(&self, store: &StoreConfig, access: Access) -> poem::Result<StoreLink> {
+        self.account
+            .container_link(
+                &store.container,
+                access,
+                Timestamp::now() + OWN_LINK_LIFETIME,
+            )
+            .map_err(unavailable)
+    }
+
+    async fn holds(&self, store: &StoreConfig, path: &BlobPath) -> poem::Result<bool> {
+        let read = self.own_link(store, Access::Read)?;
+        Ok(self
+            .blobs
+            .properties(read.url(), path)
+            .await
+            .map_err(unavailable)?
+            .is_some())
+    }
 }
 
 async fn info<V: TokenVerifier, M: MembershipSource>(
@@ -260,21 +283,7 @@ async fn upload_link<V: TokenVerifier, M: MembershipSource>(
             format!("you may not upload to {}", store.name),
         ));
     }
-    let own = state
-        .account
-        .container_link(
-            &store.container,
-            Access::Read,
-            Timestamp::now() + OWN_LINK_LIFETIME,
-        )
-        .map_err(unavailable)?;
-    if state
-        .blobs
-        .properties(own.url(), &asked.path)
-        .await
-        .map_err(unavailable)?
-        .is_some()
-    {
+    if state.holds(store, &asked.path).await? {
         return Err(failure(
             ErrorCode::Conflict,
             format!("{} already holds a file at {}", store.name, asked.path),
@@ -296,6 +305,46 @@ async fn upload_link<V: TokenVerifier, M: MembershipSource>(
         url: link.url().clone(),
         expires_at: link.expires_at(),
     }))
+}
+
+// [spec:blobby:req:http.delete]
+// [spec:blobby:req:http.audit]
+async fn delete_file<V: TokenVerifier, M: MembershipSource>(
+    state: Arc<AppState<V, M>>,
+    request: Request,
+) -> poem::Result<Response> {
+    let session = caller(&request)?;
+    let store = state.store(&request)?;
+    if !state.permissions(&session, store).await?.delete {
+        return Err(failure(
+            ErrorCode::Forbidden,
+            format!("only administrators may delete from {}", store.name),
+        ));
+    }
+    let path = BlobPath::parse(request.raw_path_param("path").unwrap_or_default())
+        .map_err(|error| failure(ErrorCode::BadRequest, error.to_string()))?;
+    let nothing_there = || {
+        failure(
+            ErrorCode::NotFound,
+            format!("{} holds nothing at {path}", store.name),
+        )
+    };
+    if !state.holds(store, &path).await? {
+        return Err(nothing_there());
+    }
+    state
+        .audit(&session.data, Action::Delete, Some(store), Some(&path))
+        .await?;
+    let delete = state.own_link(store, Access::Delete)?;
+    if !state
+        .blobs
+        .delete(delete.url(), &path)
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(nothing_there());
+    }
+    Ok(Response::builder().status(StatusCode::NO_CONTENT).finish())
 }
 
 fn handler<V, M, F, Fut>(
@@ -341,6 +390,10 @@ where
         .at(
             "/api/v1/stores/:store/uploads",
             post(handler(&state, upload_link)),
+        )
+        .at(
+            "/api/v1/stores/:store/files/*path",
+            delete(handler(&state, delete_file)),
         )
         .with(sessions)
 }

@@ -68,6 +68,9 @@
 > [spec:blobby:req:http.uploads]
 > `POST api/v1/stores/<store>/uploads` MUST answer `NotFound` for a store that is not configured, `Forbidden` when the caller may not upload to it, and `Conflict` when something is already stored at the requested path. Otherwise it MUST answer an upload link for that one path, lasting the configured link lifetime.
 
+> [spec:blobby:req:http.delete]
+> `DELETE api/v1/stores/<store>/files/<path>` MUST answer `NotFound` for a store that is not configured, `Forbidden` when the caller may not delete in the store, `BadRequest` for a path `BlobPath::parse` refuses, and `NotFound` when nothing is stored at the path. Otherwise it MUST write the audit row, then delete the blob through a delete link the server signs for itself, and answer 204. No link that grants deletion ever leaves the server.
+
 > [spec:blobby:req:http.audit]
 > Before answering with a link, a session, or a deletion, the server MUST write an audit row to PostgreSQL recording when, the user, the GitHub login, the action (`login`, `read_link`, `upload_link`, or `delete`), the store, and the path where there is one. When the row cannot be written, the request MUST fail with `Unavailable` and return no link.
 

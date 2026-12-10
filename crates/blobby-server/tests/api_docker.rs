@@ -2,8 +2,11 @@ mod support;
 
 use std::sync::Arc;
 
-use blobby_azure::{Access, Blobs, ContainerName};
-use blobby_core::{Blake3Hash, BlobPath, StoreName, api::ServerInfo};
+use blobby_azure::{Access, Account, Blobs, ContainerName};
+use blobby_core::{
+    Blake3Hash, BlobPath, StoreName,
+    api::{Endpoints, ServerInfo},
+};
 use blobby_server::{
     api::{self, AppState},
     audit::Audit,
@@ -35,6 +38,7 @@ struct Api<E> {
     verifier: FakeVerifier,
     teams: FakeTeams,
     pool: pgorm::DatabasePool,
+    account: Account,
     sme: ContainerName,
 }
 
@@ -89,6 +93,7 @@ async fn api_auditing_to(audit: pgorm::DatabasePool) -> Api<impl Endpoint<Output
         verifier,
         teams,
         pool,
+        account: support::azurite(support::AZURITE_KEY),
         sme,
     }
 }
@@ -135,12 +140,53 @@ impl<E: Endpoint<Output = Response>> Api<E> {
 
     /// Signs `user` in as a member of the `sme` team, answering their session token.
     async fn member_session(&self, user: &GitHubUser) -> String {
-        self.teams.join("speech-sme", &user.login);
+        self.session_in("speech-sme", user).await
+    }
+
+    async fn session_in(&self, team: &str, user: &GitHubUser) -> String {
+        self.teams.join(team, &user.login);
         let token = format!("token-{}", user.login);
         self.verifier.issue(&token, user);
         let (status, body) = self.sign_in(&token).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         body["token"].as_str().unwrap().to_owned()
+    }
+
+    /// Stores `contents` at `path` in `sme`, bypassing the API.
+    async fn put(&self, path: &BlobPath, contents: &[u8]) {
+        let link = self
+            .account
+            .upload_link(&self.sme, path, Timestamp::now() + LINK_LIFETIME)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("blob");
+        std::fs::write(&file, contents).unwrap();
+        Blobs::default()
+            .upload_file(
+                link.url(),
+                path,
+                &file,
+                Blake3Hash::of_reader(contents).unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn holds(&self, path: &BlobPath) -> bool {
+        let read = self
+            .account
+            .container_link(&self.sme, Access::Read, Timestamp::now() + LINK_LIFETIME)
+            .unwrap();
+        Blobs::default()
+            .properties(read.url(), path)
+            .await
+            .unwrap()
+            .is_some()
+    }
+
+    async fn delete(&self, session: &str, store: &str, path: &str) -> (StatusCode, Value) {
+        let path = format!("/api/v1/stores/{store}/files/{path}");
+        self.call(Method::DELETE, &path, Some(session), None).await
     }
 
     async fn audited(&self, login: &str) -> Vec<(String, Option<String>, Option<String>)> {
@@ -263,6 +309,11 @@ async fn routes_need_a_session_except_info_and_login() {
             (Method::GET, "/api/v1/stores", None),
             (Method::DELETE, "/api/v1/session", None),
             (Method::POST, "/api/v1/stores/sme/links", None),
+            (
+                Method::DELETE,
+                "/api/v1/stores/sme/files/takes/one.wav",
+                None,
+            ),
             (
                 Method::POST,
                 "/api/v1/stores/sme/uploads",
@@ -401,15 +452,61 @@ async fn upload_links_are_refused_for_taken_paths() {
     );
 }
 
+// [spec:blobby:req:http.delete/test]
 // [spec:blobby:req:http.audit/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
-async fn unwritable_audit_withholds_links_and_sessions() {
+async fn only_administrators_delete_and_deletions_are_audited() {
+    let api = api().await;
+    let path = BlobPath::parse("čállin/take #1?.wav").unwrap();
+    api.put(&path, b"RIFF a take").await;
+    let encoded = Endpoints::new(Url::parse("http://blobby.test/").unwrap())
+        .file(&StoreName::parse("sme").unwrap(), &path);
+    let encoded = encoded
+        .path()
+        .trim_start_matches("/api/v1/stores/sme/files/");
+
+    let member = github_user();
+    let session = api.member_session(&member).await;
+    let (status, body) = api.delete(&session, "sme", encoded).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("forbidden"))
+    );
+    assert!(api.holds(&path).await);
+
+    let admin = github_user();
+    let session = api.session_in("speech-admins", &admin).await;
+    for (store, file, status) in [
+        ("sma", encoded, StatusCode::NOT_FOUND),
+        ("sme", "takes/missing.wav", StatusCode::NOT_FOUND),
+        ("sme", "%2E%2E/escape.wav", StatusCode::BAD_REQUEST),
+    ] {
+        let (answered, _) = api.delete(&session, store, file).await;
+        assert_eq!(answered, status, "{store} {file}");
+    }
+    let (status, _) = api.delete(&session, "sme", encoded).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!api.holds(&path).await);
+
+    assert_eq!(
+        api.audited(&admin.login).await,
+        [
+            row("login", None, None),
+            row("delete", Some("sme"), Some(path.as_str())),
+        ]
+    );
+}
+
+// [spec:blobby:req:http.audit/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn unwritable_audit_withholds_links_sessions_and_deletes() {
     let user = github_user();
     let session = api().await.member_session(&user).await;
     let unreachable = pgorm::connect("postgresql://blobby@127.0.0.1:1/blobby".parse().unwrap());
     let api = api_auditing_to(unreachable).await;
-    api.teams.join("speech-sme", &user.login);
+    api.teams.join("speech-admins", &user.login);
     api.verifier.issue("member", &user);
 
     let (status, body) = api.sign_in("member").await;
@@ -427,6 +524,12 @@ async fn unwritable_audit_withholds_links_and_sessions() {
         assert_eq!(body["code"], "unavailable");
         assert!(body.get("url").is_none());
     }
+
+    let kept = BlobPath::parse("takes/kept.wav").unwrap();
+    api.put(&kept, b"RIFF kept").await;
+    let (status, _) = api.delete(&session, "sme", "takes/kept.wav").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(api.holds(&kept).await, "deleted without an audit row");
 }
 
 // [spec:blobby:req:startup.containers/test]

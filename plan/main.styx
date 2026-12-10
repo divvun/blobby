@@ -302,11 +302,22 @@ children (
             {
                 id api.delete
                 title "Admin delete with an audit record"
+                implements {
+                    main ([spec:blobby:req:http.delete])
+                }
                 deps (
                     storage.blobs
                     access.login
                     access.teams
                     api.links
+                )
+                log (
+                    {
+                        at 2026-12-10T10:38:59.172593Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
                 )
             }
         )
