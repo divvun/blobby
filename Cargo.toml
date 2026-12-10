@@ -24,5 +24,6 @@ sha2 = "0.11.3"
 tempfile = "3.20.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+trapezia = { git = "https://github.com/necessary-nu/trapezia", rev = "69197642eaa12a0a9405a745b2839f4d3e371a6f", default-features = false }
 unicode-normalization = "0.1.24"
 url = { version = "2.5.9", features = ["serde"] }

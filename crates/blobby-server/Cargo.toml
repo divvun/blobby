@@ -14,7 +14,9 @@ secrecy.workspace = true
 serde.workspace = true
 serde_styx.workspace = true
 thiserror.workspace = true
+trapezia = { workspace = true, features = ["github"] }
 url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio.workspace = true

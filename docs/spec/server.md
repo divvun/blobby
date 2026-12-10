@@ -19,3 +19,14 @@
 > - `public_url` is not `https`, unless it is plain `http` to a loopback address;
 > - the `azure` section does not make a valid `Account`;
 > - `installation_id` is 0 or `client_id` is empty.
+
+## Permissions
+
+> [spec:blobby:def:access.permissions]
+> `Permissions` says whether someone may `read`, `upload`, and `delete` in a store. `TeamPermissions<M>` decides permissions from GitHub team membership, asked through a `MembershipSource` (`M`), which trapezia's `GitHubApp` implements. `PermissionError::Unavailable` reports that membership could not be checked.
+
+> [spec:blobby:req:access.rules]
+> A member of the configured `admin_team` MUST get `read`, `upload`, and `delete` in every configured store. A member of a store's `team` MUST get `read` and `upload` in that store, and no `delete`. Everyone else MUST get nothing, and nobody gets anything in a store that is not configured. Only an active membership counts; a pending invitation grants nothing.
+
+> [spec:blobby:req:access.cache]
+> `TeamPermissions` MUST cache each answer about one login's membership of one team for 60 seconds, so removing someone from a team takes effect within a minute without asking GitHub on every request. When GitHub cannot be asked, the check MUST fail with `PermissionError::Unavailable`, and that failure MUST NOT be cached or treated as "not a member".

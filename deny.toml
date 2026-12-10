@@ -3,6 +3,10 @@ all-features = true
 
 [advisories]
 yanked = "deny"
+ignore = [
+    # trapezia keeps chrono::DateTime<Utc> on its public API; blobby converts to jiff at that boundary.
+    { id = "RUSTSEC-2026-0543", reason = "chrono comes in through trapezia's public API, pending its move to jiff" },
+]
 
 [licenses]
 confidence-threshold = 0.9
@@ -18,7 +22,56 @@ allow = [
     "MPL-2.0",
     "Unicode-3.0",
     "Unlicense",
+    "PostgreSQL",
     "Zlib",
+]
+
+[[licenses.clarify]]
+crate = "pgsql-codec"
+expression = "BSD-3-Clause AND PostgreSQL"
+license-files = [
+    { path = "../../LICENSE", hash = 0xa1c5ff14 },
+    { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
+]
+
+[[licenses.clarify]]
+crate = "pgsql-engine"
+expression = "BSD-3-Clause AND PostgreSQL"
+license-files = [
+    { path = "../../LICENSE", hash = 0xa1c5ff14 },
+    { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
+]
+
+[[licenses.clarify]]
+crate = "pgsql-lexer"
+expression = "BSD-3-Clause AND PostgreSQL"
+license-files = [
+    { path = "../../LICENSE", hash = 0xa1c5ff14 },
+    { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
+]
+
+[[licenses.clarify]]
+crate = "pgsql-operations"
+expression = "BSD-3-Clause AND PostgreSQL"
+license-files = [
+    { path = "../../LICENSE", hash = 0xa1c5ff14 },
+    { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
+]
+
+[[licenses.clarify]]
+crate = "pgsql-plpgsql"
+expression = "BSD-3-Clause AND PostgreSQL"
+license-files = [
+    { path = "../../LICENSE", hash = 0xa1c5ff14 },
+    { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
+]
+
+[[licenses.clarify]]
+crate = "pgsql-tables"
+expression = "BSD-3-Clause AND PostgreSQL"
+license-files = [
+    { path = "../../LICENSE", hash = 0xa1c5ff14 },
+    { path = "../../LICENSE-PostgreSQL", hash = 0xaca84184 },
 ]
 
 [bans]
@@ -32,3 +85,9 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = [
+    "https://github.com/necessary-nu/trapezia",
+    "https://github.com/necessary-nu/pgorm",
+    "https://github.com/necessary-nu/prql",
+    "https://github.com/necessary-nu/pgsql-rs",
+]

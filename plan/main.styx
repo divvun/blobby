@@ -220,7 +220,18 @@ children (
             {
                 id access.teams
                 title "Per-store permissions from live GitHub team membership"
+                implements {
+                    main ([spec:blobby:def:access.permissions] [spec:blobby:req:access.rules] [spec:blobby:req:access.cache])
+                }
                 deps (access.config)
+                log (
+                    {
+                        at 2026-12-10T10:04:38.31213Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }
