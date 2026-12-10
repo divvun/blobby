@@ -37,6 +37,7 @@ derived_priorities (
 
 assertions (
     {id infra.workspace, kind @complete, author "brendan@necessary.nu", at 2026-12-10T09:50:59.456322Z}
+    {id infra.docker, kind @complete, author "brendan@necessary.nu", at 2026-12-10T09:53:01.005497Z}
 )
 
 impl_evidence (

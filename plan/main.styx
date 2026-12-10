@@ -36,6 +36,22 @@ children (
                 id infra.docker
                 title "Docker test runner with Postgres and Azurite"
                 deps (infra.workspace)
+                sealed true
+                log (
+                    {
+                        at 2026-12-10T09:52:45.76483Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-10T09:53:01.005497Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
 
             {
