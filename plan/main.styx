@@ -441,7 +441,18 @@ children (
             {
                 id cli.manifest
                 title "Write a manifest of a store or prefix, and download exactly a manifest"
+                implements {
+                    main ([spec:blobby:req:cli.manifest.write] [spec:blobby:req:cli.manifest.download])
+                }
                 deps (cli.ls cli.download core.manifest)
+                log (
+                    {
+                        at 2026-12-10T12:56:40.494489Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

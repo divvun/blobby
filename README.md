@@ -58,6 +58,20 @@ current directory by default. A file is moved into place only once its BLAKE3 ha
 one recorded when it was uploaded. Existing files are never replaced: one that matches is
 skipped, so an interrupted download can be run again, and one that differs is reported.
 
+## Pinning a dataset with a manifest
+
+```sh
+blobby manifest sme takes/2026 --output train.manifest
+git add train.manifest
+blobby download --manifest train.manifest --to ./data
+```
+
+A manifest names the store, then lists each file's BLAKE3 hash, size, and path. Commit it beside
+the training code to record exactly which recordings a model was trained on. Downloading by
+manifest fetches exactly those files and checks each against the hash in the manifest, so files
+added to the store later are left out. A manifest can only list files whose hash was recorded at
+upload.
+
 ## Reading a store with other tools
 
 `blobby token <store>` prints a link that reads the whole store until it expires, after the

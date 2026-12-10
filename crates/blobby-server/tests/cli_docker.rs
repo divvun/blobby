@@ -3,7 +3,7 @@ mod support;
 
 use blobby_azure::Blobs;
 use blobby_cli::{
-    CliError, SignedIn,
+    CliError, SignedIn, manifest,
     session::{SessionStore, StoredSession},
     signed_in,
     store::{self, LinkFormat},
@@ -461,4 +461,105 @@ async fn uploads_record_hashes_and_never_replace_files() {
         .filter(|(action, ..)| action == "upload_link")
         .count();
     assert_eq!(uploads, 2, "conflicts are refused before a link is given");
+}
+
+// [spec:blobby:req:cli.manifest.write/test]
+// [spec:blobby:req:cli.manifest.download/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn manifests_pin_and_fetch_exactly_their_files() {
+    let blobby = blobby().await;
+    blobby.put(&path("takes/one.wav"), b"take one").await;
+    blobby.put(&path("takes/two.wav"), b"take two").await;
+    blobby.put(&path("other.wav"), b"other").await;
+    let cli = Cli::new(&blobby, "speech-sme", &github_user()).await;
+    let sme = name("sme");
+    let dir = tempfile::tempdir().unwrap();
+    let pinned = dir.path().join("takes.manifest");
+
+    let mut out = Vec::new();
+    manifest::manifest(
+        &cli.signed_in,
+        &sme,
+        &[path("takes")],
+        Some(&pinned),
+        &mut out,
+    )
+    .await
+    .unwrap();
+    assert!(out.is_empty());
+    let text = std::fs::read_to_string(&pinned).unwrap();
+    let hash = |contents: &[u8]| Blake3Hash::of_reader(contents).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "blobby-manifest 1 sme\n{} 8 takes/one.wav\n{} 8 takes/two.wav\n",
+            hash(b"take one"),
+            hash(b"take two")
+        )
+    );
+
+    blobby.put(&path("takes/three.wav"), b"take three").await;
+    let to = dir.path().join("data");
+    let mut notes = Vec::new();
+    manifest::download_manifest(&cli.signed_in, &pinned, &to, &mut notes)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(to.join("takes/one.wav")).unwrap(),
+        b"take one"
+    );
+    assert_eq!(
+        std::fs::read(to.join("takes/two.wav")).unwrap(),
+        b"take two"
+    );
+    assert!(
+        !to.join("takes/three.wav").exists(),
+        "only what the manifest lists"
+    );
+    assert!(!to.join("other.wav").exists());
+
+    let altered = dir.path().join("altered.manifest");
+    std::fs::write(
+        &altered,
+        text.replace(&hash(b"take two").to_string(), &hash(b"take 2").to_string()),
+    )
+    .unwrap();
+    let elsewhere = dir.path().join("elsewhere");
+    let mut notes = Vec::new();
+    let mismatch =
+        manifest::download_manifest(&cli.signed_in, &altered, &elsewhere, &mut notes).await;
+    assert!(
+        matches!(
+            mismatch,
+            Err(CliError::Incomplete {
+                failed: 1,
+                total: 2
+            })
+        ),
+        "{mismatch:?}"
+    );
+    assert!(
+        String::from_utf8(notes)
+            .unwrap()
+            .contains("arrived with BLAKE3")
+    );
+    assert!(elsewhere.join("takes/one.wav").exists());
+    assert!(!elsewhere.join("takes/two.wav").exists());
+    let kept = manifest::download_manifest(&cli.signed_in, &altered, &to, &mut Vec::new()).await;
+    assert!(
+        matches!(kept, Err(CliError::Incomplete { failed: 1, .. })),
+        "a file the manifest disagrees with is a conflict"
+    );
+
+    std::fs::write(&altered, "blobby-manifest 1 sme\nnot a line\n").unwrap();
+    let malformed =
+        manifest::download_manifest(&cli.signed_in, &altered, &elsewhere, &mut Vec::new()).await;
+    assert!(matches!(malformed, Err(CliError::Manifest(_))));
+
+    blobby.put_recording(&path("old.wav"), b"old", None).await;
+    let mut out = Vec::new();
+    let unpinnable = manifest::manifest(&cli.signed_in, &sme, &[], None, &mut out).await;
+    assert!(matches!(&unpinnable, Err(CliError::Unpinnable(why)) if why.contains("old.wav")));
+    assert!(out.is_empty());
 }

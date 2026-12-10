@@ -50,3 +50,11 @@
 
 > [spec:blobby:req:cli.upload.send]
 > For each file `blobby upload` MUST compute its BLAKE3 hash, ask for an upload link at `POST api/v1/stores/<store>/uploads`, and upload through it with `Blobs::upload_file`, recording the hash. When the server answers `Conflict`, or the upload finds the path taken, the file MUST be skipped as already uploaded when the stored file's `blake3` equals its hash, and reported as a conflict otherwise; nothing stored is ever replaced. It MUST stop when the server answers `Unauthorized`, `Forbidden`, or `NotFound`, which no other file would escape. It MUST say on standard error what it uploaded, skipped, and could not upload, and fail when any file could not be uploaded.
+
+## Manifests
+
+> [spec:blobby:req:cli.manifest.write]
+> `blobby manifest <store> [<path>...] [--output <file>]` MUST write the manifest of every file at or below each named path, or of the whole store when none is named, as `Manifest::to_text` writes it, on standard output or in `<file>`. It MUST fail, writing nothing, when a named path holds nothing, and when a file has no recorded BLAKE3 hash or a name that is not a valid `BlobPath`, naming that file. It MUST write `<file>` to a temporary file in its directory and rename it into place, so the file is never half written.
+
+> [spec:blobby:req:cli.manifest.download]
+> `blobby download --manifest <file> [--to <dir>]` MUST download exactly the files the manifest lists, from the store it names, as `blobby download` downloads files, except that each file's BLAKE3 hash MUST agree with the manifest's, and a destination that already exists is skipped only when it agrees with the manifest. It MUST refuse, downloading nothing, a manifest that `Manifest::parse` rejects, and MUST NOT accept a store or paths beside `--manifest`.

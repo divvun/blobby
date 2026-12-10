@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod device;
+pub mod manifest;
 pub mod session;
 pub mod store;
 pub mod transfer;
@@ -57,6 +58,10 @@ pub enum CliError {
         first: std::path::PathBuf,
         second: std::path::PathBuf,
     },
+    #[error("cannot pin the store: {0}")]
+    Unpinnable(String),
+    #[error("not a blobby manifest: {0}")]
+    Manifest(#[from] blobby_core::manifest::ManifestError),
     #[error("{failed} of {total} files failed")]
     Incomplete { failed: usize, total: usize },
     #[error("could not delete {path}")]

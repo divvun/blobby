@@ -17,6 +17,8 @@ rule_versions (
     {id cli.login.exchange, version 0}
     {id cli.logout, version 0}
     {id cli.ls, version 0}
+    {id cli.manifest.download, version 0}
+    {id cli.manifest.write, version 0}
     {id cli.read-link, version 0}
     {id cli.rm, version 0}
     {id cli.server, version 0}
@@ -224,6 +226,16 @@ impl_evidence (
         {impl_name main, rule cli.ls}
     ), rule_versions_seen (
         {id cli.ls, version 0}
+    )}
+    {id cli.manifest, covered_rules (
+        cli.manifest.download
+        cli.manifest.write
+    ), covered_claims (
+        {impl_name main, rule cli.manifest.download}
+        {impl_name main, rule cli.manifest.write}
+    ), rule_versions_seen (
+        {id cli.manifest.download, version 0}
+        {id cli.manifest.write, version 0}
     )}
     {id cli.rm, covered_rules (
         cli.rm

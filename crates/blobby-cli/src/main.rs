@@ -1,7 +1,7 @@
 use std::{error::Error as _, io, path::PathBuf, process::ExitCode};
 
 use blobby_cli::{
-    CliError, login, logout,
+    CliError, login, logout, manifest,
     session::SessionStore,
     signed_in,
     store::{self, LinkFormat},
@@ -53,14 +53,28 @@ enum Command {
         #[arg(long)]
         to: Option<BlobPath>,
     },
-    /// Download files and folders, or a whole store, checking each file's BLAKE3 hash
+    /// Download files and folders, a whole store, or exactly what a manifest lists, checking
+    /// each file's BLAKE3 hash
     Download {
-        store: StoreName,
+        #[arg(required_unless_present = "manifest")]
+        store: Option<StoreName>,
         /// Files and folders to download; the whole store when none is named
         paths: Vec<BlobPath>,
+        /// Download exactly the files this manifest lists, from the store it names
+        #[arg(long, conflicts_with_all = ["store", "paths"])]
+        manifest: Option<PathBuf>,
         /// The directory to download into
         #[arg(long, default_value = ".")]
         to: PathBuf,
+    },
+    /// Write a manifest of files and folders, or a whole store, to pin a dataset
+    Manifest {
+        store: StoreName,
+        /// Files and folders to include; the whole store when none is named
+        paths: Vec<BlobPath>,
+        /// Write the manifest to this file instead of standard output
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
     /// Delete files from a store, which only administrators may do
     Rm {
@@ -94,9 +108,40 @@ async fn run(args: Args) -> Result<(), CliError> {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             upload::upload(&signed_in, &store, &files, to.as_ref(), &mut out).await
         }
-        Command::Download { store, paths, to } => {
+        Command::Download {
+            manifest: Some(file),
+            to,
+            ..
+        } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            manifest::download_manifest(&signed_in, &file, &to, &mut out).await
+        }
+        Command::Download {
+            store: Some(store),
+            paths,
+            manifest: None,
+            to,
+        } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             transfer::download(&signed_in, &store, &paths, &to, &mut out).await
+        }
+        Command::Download { store: None, .. } => {
+            unreachable!("clap requires a store or a manifest")
+        }
+        Command::Manifest {
+            store,
+            paths,
+            output,
+        } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            manifest::manifest(
+                &signed_in,
+                &store,
+                &paths,
+                output.as_deref(),
+                &mut io::stdout(),
+            )
+            .await
         }
         Command::Rm { store, paths } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
