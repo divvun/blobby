@@ -286,13 +286,13 @@ impl Account {
         )
     }
 
-    /// A link that can write the one blob at `path`. Issue it only when nothing is stored there.
-    // [spec:blobby:req:storage.sas.permissions+1]
     // [spec:blobby:req:storage.sas.upload-link]
-    pub fn upload_link(
+    // [spec:blobby:req:storage.sas.blob-read-link]
+    fn blob_link(
         &self,
         container: &ContainerName,
         path: &BlobPath,
+        permissions: &str,
         expires_at: Timestamp,
     ) -> Result<StoreLink, AzureError> {
         let mut url = self.container_url(container);
@@ -303,9 +303,32 @@ impl Account {
             url,
             &format!("/blob/{}/{container}/{path}", self.name),
             "b",
-            UPLOAD_PERMISSIONS,
+            permissions,
             expires_at,
         )
+    }
+
+    /// A link that can write the one blob at `path`. Issue it only when nothing is stored there.
+    // [spec:blobby:req:storage.sas.permissions+1]
+    // [spec:blobby:req:storage.sas.upload-link]
+    pub fn upload_link(
+        &self,
+        container: &ContainerName,
+        path: &BlobPath,
+        expires_at: Timestamp,
+    ) -> Result<StoreLink, AzureError> {
+        self.blob_link(container, path, UPLOAD_PERMISSIONS, expires_at)
+    }
+
+    /// A link that can only read the one blob at `path`, for a browser to play it.
+    // [spec:blobby:req:storage.sas.blob-read-link]
+    pub fn blob_read_link(
+        &self,
+        container: &ContainerName,
+        path: &BlobPath,
+        expires_at: Timestamp,
+    ) -> Result<StoreLink, AzureError> {
+        self.blob_link(container, path, "r", expires_at)
     }
 
     /// A link to create `container`, for provisioning stores.
@@ -549,6 +572,38 @@ mod tests {
         let mut mac = Hmac::<Sha256>::new_from_slice(&STANDARD.decode(KEY).unwrap()).unwrap();
         mac.update(string_to_sign.as_bytes());
         assert_eq!(q["sig"], STANDARD.encode(mac.finalize().into_bytes()));
+    }
+
+    // [spec:blobby:req:storage.sas.blob-read-link/test]
+    #[test]
+    fn blob_read_links_only_read_one_blob() {
+        let account = account();
+        let container = ContainerName::parse("speech-sme").unwrap();
+        let path = BlobPath::parse("takes/čállin 1.wav").unwrap();
+        let soon = Timestamp::now() + SignedDuration::from_hours(1);
+        let link = account.blob_read_link(&container, &path, soon).unwrap();
+        assert_eq!(
+            link.url().as_str().split('?').next().unwrap(),
+            "https://blobbytest.blob.core.windows.net/speech-sme/takes/%C4%8D%C3%A1llin%201.wav"
+        );
+        let q = query(link.url());
+        assert_eq!((q["sr"].as_str(), q["sp"].as_str()), ("b", "r"));
+        let string_to_sign = format!(
+            "r\n\n{}\n/blob/blobbytest/speech-sme/takes/čállin 1.wav\n\n\nhttps\n2021-08-06\nb\n\n\n\n\n\n\n",
+            q["se"]
+        );
+        let mut mac = Hmac::<Sha256>::new_from_slice(&STANDARD.decode(KEY).unwrap()).unwrap();
+        mac.update(string_to_sign.as_bytes());
+        assert_eq!(q["sig"], STANDARD.encode(mac.finalize().into_bytes()));
+        for expires_at in [
+            Timestamp::now() - SignedDuration::from_secs(1),
+            Timestamp::now() + SignedDuration::from_hours(25),
+        ] {
+            assert!(matches!(
+                account.blob_read_link(&container, &path, expires_at),
+                Err(AzureError::Lifetime)
+            ));
+        }
     }
 
     // [spec:blobby:req:storage.sas.lifetime+1/test]

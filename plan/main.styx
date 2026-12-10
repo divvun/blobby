@@ -494,7 +494,18 @@ children (
             {
                 id web.playback
                 title "Play audio through short-lived read links"
+                implements {
+                    main ([spec:blobby:req:web.playback] [spec:blobby:req:storage.sas.blob-read-link])
+                }
                 deps (web.browse)
+                log (
+                    {
+                        at 2026-12-10T12:56:01.962128Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

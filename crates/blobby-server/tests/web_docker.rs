@@ -343,11 +343,7 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     assert_eq!(top.status, StatusCode::OK, "{}", top.body);
     assert!(top.body.contains("<title>sme · blobby</title>"));
     for name in ["a.wav", "b.wav", "notes.txt"] {
-        assert!(
-            top.body.contains(&format!("<td>{name}</td>")),
-            "{}",
-            top.body
-        );
+        assert!(top.body.contains(&format!(">{name}</a>")), "{}", top.body);
     }
     let notes_hash = Blake3Hash::of_reader(&b"notes"[..]).unwrap().to_string();
     assert!(top.body.contains(&format!(r#"title="{notes_hash}""#)));
@@ -374,13 +370,13 @@ async fn stores_are_browsed_a_folder_at_a_time() {
         link_to(&folder.body, "2026/").as_deref(),
         Some("/stores/sme?prefix=takes%2F2026")
     );
-    assert!(folder.body.contains("<td>two.wav</td>"));
+    assert!(folder.body.contains(">two.wav</a>"));
     assert!(folder.body.contains(">2.9 KiB<"), "{}", folder.body);
 
     let deeper = browser
         .get(&blobby, "/stores/sme?prefix=takes%2F2026")
         .await;
-    assert!(deeper.body.contains("<td>one.wav</td>"));
+    assert!(deeper.body.contains(">one.wav</a>"));
     assert_eq!(
         link_to(&deeper.body, "takes").as_deref(),
         Some("/stores/sme?prefix=takes")
@@ -403,4 +399,75 @@ async fn stores_are_browsed_a_folder_at_a_time() {
         shown.iter().all(|body| !body.contains("sig=")),
         "no link is shown"
     );
+}
+
+// [spec:blobby:req:web.playback/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn recordings_play_through_one_audited_blob_link() {
+    let blobby = blobby().await;
+    let take = BlobPath::parse("takes/čállin 1.wav").unwrap();
+    blobby.put(&take, b"RIFF take").await;
+    blobby
+        .put(&BlobPath::parse("takes/notes.txt").unwrap(), b"notes")
+        .await;
+    let address = "/stores/sme/files/takes/%C4%8D%C3%A1llin%201.wav";
+
+    let browser = Browser::default();
+    let page = browser.get(&blobby, address).await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert!(
+        page.location
+            .as_deref()
+            .unwrap()
+            .starts_with("/auth/github?return_to=%2Fstores%2Fsme%2Ffiles%2F")
+    );
+
+    let user = github_user();
+    browser.sign_in(&blobby, &user).await;
+    let listing = browser.get(&blobby, "/stores/sme?prefix=takes").await;
+    assert_eq!(listing.status, StatusCode::OK);
+    assert_eq!(
+        link_to(&listing.body, "čállin 1.wav").as_deref(),
+        Some(address)
+    );
+    let player = format!(r#"<audio controls=true preload="none" src="{address}">"#);
+    assert!(listing.body.contains(&player), "{}", listing.body);
+    assert_eq!(
+        listing.body.matches("<audio").count(),
+        1,
+        "only audio plays"
+    );
+
+    let played = browser.get(&blobby, address).await;
+    assert_eq!(played.status, StatusCode::SEE_OTHER, "{}", played.body);
+    let link = Url::parse(played.location.as_deref().unwrap()).unwrap();
+    let pairs: HashMap<String, String> = link.query_pairs().into_owned().collect();
+    assert_eq!((pairs["sr"].as_str(), pairs["sp"].as_str()), ("b", "r"));
+    let fetched = reqwest::get(link).await.unwrap();
+    assert_eq!(fetched.status(), reqwest::StatusCode::OK);
+    assert_eq!(fetched.bytes().await.unwrap().as_ref(), b"RIFF take");
+    assert_eq!(
+        blobby.audited(&user.login).await,
+        [
+            row("login", None, None),
+            row("read_link", Some("sme"), Some("takes/čállin 1.wav"))
+        ]
+    );
+
+    let page = browser.get(&blobby, "/stores/smj/files/a.wav").await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    let page = browser.get(&blobby, "/stores/sme/files/a%5Cb.wav").await;
+    assert_eq!(page.status, StatusCode::BAD_REQUEST);
+
+    let unreachable = pgorm::connect("postgresql://blobby@127.0.0.1:1/blobby".parse().unwrap());
+    let unaudited = blobby_auditing_to(unreachable).await;
+    unaudited.teams.join("speech-sme", &user.login);
+    let page = browser.get(&unaudited, address).await;
+    assert_eq!(
+        page.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "same sessions, no audit"
+    );
+    assert!(page.location.is_none());
 }

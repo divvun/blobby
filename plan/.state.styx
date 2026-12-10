@@ -58,6 +58,7 @@ rule_versions (
     {id storage.blobs.list-level, version 0}
     {id storage.blobs.upload, version 0}
     {id storage.container-name, version 0}
+    {id storage.sas.blob-read-link, version 0}
     {id storage.sas.container-creation, version 0}
     {id storage.sas.lifetime, version 1}
     {id storage.sas.permissions, version 1}
@@ -69,6 +70,7 @@ rule_versions (
     {id web.login.finish, version 0}
     {id web.login.start, version 0}
     {id web.logout, version 0}
+    {id web.playback, version 0}
 )
 
 derived_priorities (
@@ -373,6 +375,16 @@ impl_evidence (
         {id web.login.finish, version 0}
         {id web.login.start, version 0}
         {id web.logout, version 0}
+    )}
+    {id web.playback, covered_rules (
+        storage.sas.blob-read-link
+        web.playback
+    ), covered_claims (
+        {impl_name main, rule storage.sas.blob-read-link}
+        {impl_name main, rule web.playback}
+    ), rule_versions_seen (
+        {id storage.sas.blob-read-link, version 0}
+        {id web.playback, version 0}
     )}
 )
 

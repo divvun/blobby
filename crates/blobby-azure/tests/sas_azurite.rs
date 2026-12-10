@@ -51,6 +51,7 @@ async fn put(client: &Client, url: Url, body: &'static str) -> StatusCode {
 // [spec:blobby:req:storage.sas.permissions+1/test]
 // [spec:blobby:req:storage.sas.upload-link/test]
 // [spec:blobby:req:storage.sas.container-creation/test]
+// [spec:blobby:req:storage.sas.blob-read-link/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn azurite_honours_each_link() {
@@ -103,6 +104,45 @@ async fn azurite_honours_each_link() {
         .unwrap();
     assert_eq!(fetched.status(), StatusCode::OK);
     assert_eq!(fetched.text().await.unwrap(), "first");
+
+    let play = account
+        .blob_read_link(
+            &container,
+            &BlobPath::parse("takes/first.txt").unwrap(),
+            Timestamp::now() + SignedDuration::from_mins(10),
+        )
+        .unwrap();
+    let played = client
+        .get(play.url().clone())
+        .header("range", "bytes=1-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(played.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(played.text().await.unwrap(), "irs");
+    let mut other = play.url().clone();
+    other.set_path(&format!("{}/takes/other.txt", read.url().path()));
+    for (refused, why) in [
+        (client.get(other), "a blob read link reads only its blob"),
+        (
+            client.delete(play.url().clone()),
+            "a blob read link must not delete",
+        ),
+        (
+            client
+                .put(play.url().clone())
+                .header("x-ms-blob-type", "BlockBlob")
+                .body("x"),
+            "a blob read link must not write",
+        ),
+    ] {
+        let response = refused
+            .header("x-ms-version", VERSION)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{why}");
+    }
 
     let mut listing = read.url().clone();
     listing

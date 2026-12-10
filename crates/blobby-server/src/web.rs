@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use blobby_azure::Access;
+use blobby_azure::{Access, content_type};
 use blobby_core::{BlobPath, StoreName};
 use dioxus::prelude::*;
 use frosh::{
@@ -20,6 +20,8 @@ use url::{Url, form_urlencoded};
 
 use crate::{
     api::{AppState, OWN_LINK_LIFETIME, Session, caller},
+    audit::Action,
+    config::StoreConfig,
     login::{BrowserLogin, LoginError, SESSION_LIFETIME, TokenVerifier},
     permissions::MembershipSource,
 };
@@ -213,9 +215,81 @@ struct Folder {
 
 struct File {
     name: String,
+    href: Option<String>,
+    audio: bool,
     size: String,
     bytes: u64,
     blake3: Option<String>,
+}
+
+/// The caller's session, or else a redirect that signs them in and brings them back here.
+// [spec:blobby:req:web.browse]
+// [spec:blobby:req:web.playback]
+fn signed_in<S: Clone + Send + Sync + 'static>(ctx: &Context<S>) -> Result<Session, Response> {
+    caller(ctx.req()).map_err(|_| {
+        let here = ctx
+            .req()
+            .uri()
+            .path_and_query()
+            .map_or("/", |here| here.as_str());
+        let return_to: String = form_urlencoded::byte_serialize(here.as_bytes()).collect();
+        see_other(&format!("/auth/github?return_to={return_to}")).finish()
+    })
+}
+
+/// The store the `store` path parameter names, when it is configured and `session` may read it.
+// [spec:blobby:req:web.browse]
+// [spec:blobby:req:web.playback]
+async fn readable_store<V, M>(
+    ctx: &Context<State<V, M>>,
+    session: &Session,
+) -> Result<StoreConfig, Response>
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let state = ctx.state();
+    let Some(store) = ctx
+        .param("store")
+        .and_then(|name| StoreName::parse(name).ok())
+        .and_then(|name| state.configured(&name))
+    else {
+        return Err(failure(
+            ctx,
+            StatusCode::NOT_FOUND,
+            "There is no such store.",
+        ));
+    };
+    match state
+        .permissions
+        .permissions(&session.data.login, &store.name)
+        .await
+    {
+        Ok(access) if access.read => Ok(store.clone()),
+        Ok(_) => {
+            let message = format!("You may not read {}.", store.name);
+            Err(failure(ctx, StatusCode::FORBIDDEN, &message))
+        }
+        Err(error) => {
+            tracing::warn!(target: "blobby::web", error = %error, "permissions unavailable");
+            Err(failure(
+                ctx,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "GitHub could not be asked which stores you may use. Try again shortly.",
+            ))
+        }
+    }
+}
+
+/// The address that plays or opens the file at `path`.
+// [spec:blobby:req:web.playback]
+fn file_href(store: &StoreName, path: &BlobPath) -> String {
+    let mut url = Url::parse("http://blobby/stores").expect("a valid base");
+    url.path_segments_mut()
+        .expect("an http URL has a path")
+        .extend([store.as_str(), "files"])
+        .extend(path.segments());
+    url.path().to_owned()
 }
 
 // [spec:blobby:req:web.browse]
@@ -224,42 +298,15 @@ where
     V: TokenVerifier + BrowserLogin + 'static,
     M: MembershipSource + 'static,
 {
-    let Ok(session) = caller(ctx.req()) else {
-        let here = ctx
-            .req()
-            .uri()
-            .path_and_query()
-            .map_or("/", |here| here.as_str());
-        let return_to: String = form_urlencoded::byte_serialize(here.as_bytes()).collect();
-        return see_other(&format!("/auth/github?return_to={return_to}")).finish();
+    let session = match signed_in(&ctx) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let store = match readable_store(&ctx, &session).await {
+        Ok(store) => store,
+        Err(response) => return response,
     };
     let state = ctx.state().clone();
-    let Some(store) = ctx
-        .param("store")
-        .and_then(|name| StoreName::parse(name).ok())
-        .and_then(|name| state.configured(&name))
-    else {
-        return failure(&ctx, StatusCode::NOT_FOUND, "There is no such store.");
-    };
-    match state
-        .permissions
-        .permissions(&session.data.login, &store.name)
-        .await
-    {
-        Ok(access) if access.read => {}
-        Ok(_) => {
-            let message = format!("You may not read {}.", store.name);
-            return failure(&ctx, StatusCode::FORBIDDEN, &message);
-        }
-        Err(error) => {
-            tracing::warn!(target: "blobby::web", error = %error, "permissions unavailable");
-            return failure(
-                &ctx,
-                StatusCode::SERVICE_UNAVAILABLE,
-                "GitHub could not be asked which stores you may use. Try again shortly.",
-            );
-        }
-    }
     let folder = match ctx
         .query_param("prefix")
         .filter(|prefix| !prefix.is_empty())
@@ -329,15 +376,22 @@ where
     let files: Vec<File> = level
         .blobs
         .iter()
-        .map(|blob| File {
-            name: blob
-                .name
-                .strip_prefix(&below)
-                .unwrap_or(&blob.name)
-                .to_owned(),
-            size: human_size(blob.size),
-            bytes: blob.size,
-            blake3: blob.blake3.map(|hash| hash.to_string()),
+        .map(|blob| {
+            let path = BlobPath::parse(&blob.name).ok();
+            File {
+                name: blob
+                    .name
+                    .strip_prefix(&below)
+                    .unwrap_or(&blob.name)
+                    .to_owned(),
+                href: path.as_ref().map(|path| file_href(&name, path)),
+                audio: path
+                    .as_ref()
+                    .is_some_and(|path| content_type(path).starts_with("audio/")),
+                size: human_size(blob.size),
+                bytes: blob.size,
+                blake3: blob.blake3.map(|hash| hash.to_string()),
+            }
         })
         .collect();
     let more = level
@@ -377,7 +431,17 @@ where
                     }
                     for file in files {
                         tr {
-                            td { "{file.name}" }
+                            td {
+                                if let Some(href) = &file.href {
+                                    a { href: "{href}", "{file.name}" }
+                                    if file.audio {
+                                        br {}
+                                        audio { controls: true, preload: "none", src: "{href}" }
+                                    }
+                                } else {
+                                    "{file.name}"
+                                }
+                            }
                             td { class: "size", title: "{file.bytes} bytes", "{file.size}" }
                             td {
                                 if let Some(hash) = file.blake3 {
@@ -396,6 +460,64 @@ where
         }
     };
     render(&ctx, StatusCode::OK, &title, body)
+}
+
+// [spec:blobby:req:web.playback]
+// [spec:blobby:req:http.audit]
+async fn play<V, M>(ctx: Context<State<V, M>>) -> Response
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let session = match signed_in(&ctx) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let store = match readable_store(&ctx, &session).await {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let Some(path) = ctx
+        .param("path")
+        .and_then(|path| BlobPath::parse(path).ok())
+    else {
+        return failure(&ctx, StatusCode::BAD_REQUEST, "That is not a file name.");
+    };
+    let state = ctx.state();
+    let unavailable = |ctx: &Context<State<V, M>>| {
+        failure(
+            ctx,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The file cannot be opened right now. Try again shortly.",
+        )
+    };
+    let link = match state.account.blob_read_link(
+        &store.container,
+        &path,
+        Timestamp::now() + state.link_lifetime,
+    ) {
+        Ok(link) => link,
+        Err(error) => {
+            tracing::warn!(target: "blobby::web", %error, "no read link for a file");
+            return unavailable(&ctx);
+        }
+    };
+    if let Err(error) = state
+        .audit
+        .record(
+            &session.data,
+            Action::ReadLink,
+            Some(&store.name),
+            Some(&path),
+        )
+        .await
+    {
+        tracing::warn!(target: "blobby::web", %error, "a file read could not be audited");
+        return unavailable(&ctx);
+    }
+    see_other(link.url().as_str())
+        .header(header::CACHE_CONTROL, "no-store")
+        .finish()
 }
 
 // [spec:blobby:req:web.login.start]
@@ -555,6 +677,7 @@ where
         .rsx_app_wrapper(document::<State<V, M>>)
         .get("/", home::<V, M>)
         .get("/stores/:store", browse::<V, M>)
+        .get("/stores/:store/files/*path", play::<V, M>)
         .get("/auth/github", start_login::<V, M>)
         .get("/auth/github/callback", finish_login::<V, M>)
         .post("/auth/logout", logout::<V, M>)
@@ -600,6 +723,17 @@ mod tests {
         assert_eq!(
             listing_href(&sme, Some("čállin/take 1+2"), Some("m&k")),
             "/stores/sme?prefix=%C4%8D%C3%A1llin%2Ftake+1%2B2&page=m%26k"
+        );
+    }
+
+    // [spec:blobby:req:web.playback/test]
+    #[test]
+    fn file_addresses_encode_each_segment() {
+        let sme = StoreName::parse("sme").unwrap();
+        let path = BlobPath::parse("čállin/take #1?.wav").unwrap();
+        assert_eq!(
+            file_href(&sme, &path),
+            "/stores/sme/files/%C4%8D%C3%A1llin/take%20%231%3F.wav"
         );
     }
 

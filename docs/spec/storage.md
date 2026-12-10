@@ -29,6 +29,9 @@ Every store is an Azure Blob container in one storage account. The server holds 
 > [spec:blobby:req:storage.sas.upload-link]
 > `Account::upload_link(container, path, expires_at)` MUST produce a service SAS for the one blob at `path` (`sr=b`, `sp=cw`) at service version `2021-08-06`, whose URL is the blob's URL and whose fields are those of a container link except that the signed resource is `/blob/<account>/<container>/<path>` and the resource type is `b`.
 
+> [spec:blobby:req:storage.sas.blob-read-link]
+> `Account::blob_read_link(container, path, expires_at)` MUST produce a service SAS for the one blob at `path` that grants only `r` (`sr=b`, `sp=r`), signed as an upload link is, and MUST return `AzureError::Lifetime` when `expires_at` is not in the future or is more than 24 hours away.
+
 > [spec:blobby:req:storage.sas.container-creation]
 > `Account::container_creation_link(container)` MUST produce an account SAS for the container that lasts 15 minutes and allows only creating containers (`ss=b`, `srt=c`, `sp=c`). Its signature covers the account name, `sp`, `ss`, `srt`, an empty start time, `se`, an empty IP range, the protocol, `sv`, an empty encryption scope, and a trailing empty field, joined by newlines.
 
