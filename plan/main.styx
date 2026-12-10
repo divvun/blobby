@@ -1,0 +1,7 @@
+name blobby
+source {
+    url "git@github.com:divvun/blobby.git"
+    ref main
+}
+
+children ()
