@@ -621,10 +621,17 @@ children (
                 id web.design
                 title "Draw the web viewer with ndesign's borealium components, served from the binary"
                 kind @feat
-                implements {
-                    main ([spec:blobby:req:web.theme])
-                }
                 deps (web.paths)
+            }
+
+            {
+                id web.dashboard
+                title "Lay the viewer out as ndesign's dashboard recipe: title row, stat cards, tables"
+                kind @fix
+                implements {
+                    main ([spec:blobby:req:web.theme+1])
+                }
+                deps (web.design)
             }
         )
     }

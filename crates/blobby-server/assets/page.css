@@ -1,0 +1,70 @@
+/* blobby's own rules on top of ndesign's borealium theme: the document around ndesign's Screen,
+   which no component styles, and the few elements of blobby's own. Colours, type and spacing
+   come from the theme's variables, so the page follows the theme. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--nd-color-bg-canvas);
+  color: var(--nd-color-fg-default);
+  font-family: var(--nd-font-body);
+  font-size: var(--nd-text-body-size);
+  line-height: var(--nd-text-body-leading);
+}
+
+.blobby-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nd-space-lg);
+  padding-block: var(--nd-space-lg) var(--nd-space-3xl);
+}
+
+.blobby-title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nd-space-xs);
+}
+
+.blobby-narrow {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 34rem;
+  margin-inline: auto;
+}
+
+.blobby-welcome {
+  margin-top: var(--nd-space-3xl);
+}
+
+.blobby-welcome a.nd-button {
+  align-self: flex-start;
+  text-decoration: none;
+}
+
+.blobby-account {
+  display: flex;
+  align-items: center;
+  gap: var(--nd-space-md);
+}
+
+.blobby-account form {
+  margin: 0;
+}
+
+.blobby-account__login {
+  color: var(--nd-color-fg-on-inverse);
+  font-size: var(--nd-text-small-size);
+  opacity: 0.8;
+}
+
+/* Browsers draw an audio element's controls at their own size; this keeps them to one row. */
+.blobby-player {
+  display: block;
+  width: 16rem;
+  height: 2.25rem;
+}

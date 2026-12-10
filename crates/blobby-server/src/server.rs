@@ -13,7 +13,7 @@ use crate::{
 /// The API and the web viewer, which find sessions through the same middleware, and the
 /// viewer's stylesheets and fonts.
 // [spec:blobby:def:web]
-// [spec:blobby:req:web.theme]
+// [spec:blobby:req:web.theme+1]
 // [spec:blobby:req:http.auth]
 pub fn app<V, M>(state: Arc<AppState<V, M>>) -> impl Endpoint<Output = Response>
 where
@@ -35,6 +35,6 @@ where
     // The look is served on its own, so its file checks see only asset paths and asset
     // requests need no session.
     Route::new()
-        .nest_no_strip("/assets/ndesign", web::assets_app().into_endpoint())
+        .nest_no_strip("/assets", web::assets_app().into_endpoint())
         .nest("/", pages)
 }

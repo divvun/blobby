@@ -450,7 +450,7 @@ async fn recordings_play_through_one_audited_blob_link() {
         link_to(&listing.body, "čállin 1.wav").as_deref(),
         Some(address)
     );
-    let player = format!(r#"<audio controls=true preload="none" src="{address}">"#);
+    let player = format!(r#"controls=true preload="none" src="{address}">"#);
     assert!(listing.body.contains(&player), "{}", listing.body);
     assert_eq!(
         listing.body.matches("<audio").count(),
@@ -491,7 +491,7 @@ async fn recordings_play_through_one_audited_blob_link() {
     assert!(page.location.is_none());
 }
 
-// [spec:blobby:req:web.theme/test]
+// [spec:blobby:req:web.theme+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn pages_load_their_look_from_the_server() {
@@ -512,10 +512,14 @@ async fn pages_load_their_look_from_the_server() {
             &home.body[start..start + home.body[start..].find('"').unwrap()]
         })
         .collect();
-    assert_eq!(sheets.len(), 2, "{}", home.body);
+    assert_eq!(sheets.len(), 3, "{}", home.body);
+    assert!(
+        sheets[2].starts_with("/assets/blobby/page.css?"),
+        "{sheets:?}"
+    );
     let mut fonts = Vec::new();
     for sheet in sheets {
-        assert!(sheet.starts_with("/assets/ndesign/"), "{sheet}");
+        assert!(sheet.starts_with("/assets/"), "{sheet}");
         assert!(sheet.contains("?__frosh="), "{sheet} is fingerprinted");
         let response = blobby.client.get(sheet).send().await;
         response.assert_status_is_ok();

@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use blobby_azure::{Access, content_type};
+use blobby_core::api::StoreAccess;
 use blobby_core::{BlobPath, StoreName};
 use dioxus::prelude::*;
 use frosh::{
@@ -13,10 +14,11 @@ use frosh::{
 };
 use jiff::Timestamp;
 use ndesign_dioxus::{
-    Alert, AlertTone, Badge, Breadcrumb, ButtonHierarchy, ButtonSize, ButtonTone, ButtonTreatment,
-    EmptyState, Link, LinkSize, LinkTreatment, NavBar, NdTrack, Screen, Stack, StackAlign,
-    StackDirection, StackGap, Table, TableCell, TableCellAlign, TableHeaderCell,
-    TableHeaderCellAlign, TableRow, Text, TextElement, TextKind,
+    Alert, AlertTone, Badge, BadgeTone, Breadcrumb, ButtonHierarchy, ButtonSize, ButtonTone,
+    ButtonTreatment, Card, CardSize, Divider, EmptyState, Grid, GridColumns, GridGap, Link,
+    LinkSize, LinkTreatment, NavBar, NdTrack, NdTrackSize, Screen, ScreenContentWidth, Stack,
+    StackDirection, StackGap, Stat, StatAlign, StatSize, StatTone, Table, TableCell,
+    TableCellAlign, TableHeaderCell, TableHeaderCellAlign, TableRow, Text, TextElement, TextKind,
 };
 use trapezia::{
     github::LoginBinding,
@@ -41,6 +43,8 @@ include!(concat!(env!("OUT_DIR"), "/ndesign_assets.rs"));
 
 /// Where the vendored ndesign package's stylesheets and fonts are served.
 const ASSET_ROOT: &str = "assets/ndesign";
+const PAGE_CSS_PATH: &str = "assets/blobby/page.css";
+const PAGE_CSS: &str = include_str!("../assets/page.css");
 
 type State<V, M> = Arc<AppState<V, M>>;
 
@@ -69,35 +73,42 @@ fn is_local_path(path: &str) -> bool {
         && !path.chars().any(char::is_control)
 }
 
-/// The vendored ndesign package's stylesheets and fonts, below `/assets/ndesign/`, from the
-/// binary itself.
-// [spec:blobby:req:web.theme]
+/// The vendored ndesign package's stylesheets and fonts, below `/assets/ndesign/`, and blobby's
+/// own page stylesheet, from the binary itself.
+// [spec:blobby:req:web.theme+1]
 pub(crate) fn assets() -> EmbeddedAssets {
     NDESIGN_ASSETS
         .iter()
         .fold(EmbeddedAssets::default(), |assets, (path, bytes)| {
             assets.insert(format!("{ASSET_ROOT}/{path}"), bytes)
         })
+        .insert(PAGE_CSS_PATH, PAGE_CSS.as_bytes())
 }
 
-/// Serves the stylesheets and fonts below `/assets/ndesign/`, with ETags, and for good to a
-/// request that names their fingerprint.
-// [spec:blobby:req:web.theme]
+/// Serves the stylesheets and fonts below `/assets/`, with ETags, and for good to a request that
+/// names their fingerprint.
+// [spec:blobby:req:web.theme+1]
 pub fn assets_app() -> App<()> {
     App::with_state(()).with(frosh::static_files_embedded(assets()))
 }
 
-/// The classes ndesign's `Button` gives a small outlined button. `Button` itself only ever
-/// renders `type="button"`, and signing out takes a form that submits.
-// [spec:blobby:req:web.theme]
-fn submit_button_class() -> String {
+/// The classes ndesign's `Button` gives a button of these presentation props, for the
+/// elements `Button` cannot be: it only ever renders `type="button"`, while signing out takes a
+/// form that submits and signing in a link.
+// [spec:blobby:req:web.theme+1]
+fn button_class(
+    hierarchy: ButtonHierarchy,
+    treatment: ButtonTreatment,
+    tone: ButtonTone,
+    size: ButtonSize,
+) -> String {
     format!(
         "nd-button nd-button--hierarchy-{} nd-button--treatment-{} nd-button--size-{} \
          nd-button--tone-{}",
-        ButtonHierarchy::Secondary.class_suffix(),
-        ButtonTreatment::Outline.class_suffix(),
-        ButtonSize::Sm.class_suffix(),
-        ButtonTone::Neutral.class_suffix(),
+        hierarchy.class_suffix(),
+        treatment.class_suffix(),
+        size.class_suffix(),
+        tone.class_suffix(),
     )
 }
 
@@ -112,40 +123,42 @@ fn more_link_class() -> String {
     )
 }
 
-// [spec:blobby:req:web.theme]
+// [spec:blobby:req:web.theme+1]
 // [spec:blobby:req:web.home]
 fn navigation(signed_in: Option<String>) -> Element {
-    let cta = match signed_in {
-        Some(login) => rsx! {
-            Stack { direction: StackDirection::Row, gap: StackGap::Sm, align: StackAlign::Center,
-                Text { kind: TextKind::Small, content: "Signed in as {login}" }
+    let cta = signed_in.map(|login| {
+        rsx! {
+            div { class: "blobby-account",
+                span { class: "blobby-account__login", "{login}" }
                 form { method: "post", action: "/auth/logout",
-                    button { r#type: "submit", class: submit_button_class(),
+                    button {
+                        r#type: "submit",
+                        class: button_class(
+                            ButtonHierarchy::Secondary,
+                            ButtonTreatment::Outline,
+                            ButtonTone::Neutral,
+                            ButtonSize::Sm,
+                        ),
                         span { class: "nd-button__label", "Sign out" }
                     }
                 }
             }
-        },
-        None => rsx! {
-            Link { content: "Sign in", url: "/auth/github", treatment: LinkTreatment::Outline }
-        },
-    };
-    rsx! {
-        NavBar {
-            brand: "blobby",
-            links: rsx! {
-                Link { content: "Stores", url: "/" }
-            },
-            cta,
         }
+    });
+    rsx! {
+        NavBar { brand: "blobby", cta: cta.unwrap_or_else(VNode::empty) }
     }
 }
 
 // [spec:blobby:def:web]
-// [spec:blobby:req:web.theme]
+// [spec:blobby:req:web.theme+1]
 fn document<S: Clone + Send + Sync + 'static>(ctx: &Context<S>, children: Element) -> Element {
-    let stylesheets =
-        ["ndesign.css", "modules.css"].map(|sheet| ctx.asset(&format!("/{ASSET_ROOT}/{sheet}")));
+    let stylesheets = [
+        format!("/{ASSET_ROOT}/ndesign.css"),
+        format!("/{ASSET_ROOT}/modules.css"),
+        format!("/{PAGE_CSS_PATH}"),
+    ]
+    .map(|sheet| ctx.asset(&sheet));
     let signed_in = caller(ctx.req()).ok().map(|session| session.data.login);
     rsx! {
         Document { lang: "en",
@@ -157,10 +170,25 @@ fn document<S: Clone + Send + Sync + 'static>(ctx: &Context<S>, children: Elemen
                 }
             }
             body {
-                Screen { header: navigation(signed_in),
-                    {children}
+                Screen {
+                    content_width: ScreenContentWidth::Wide,
+                    header: navigation(signed_in),
+                    div { class: "blobby-page", {children} }
                 }
             }
+        }
+    }
+}
+
+/// A page's title row, as ndesign's dashboard recipe opens: the breadcrumb that leads to it, the
+/// title, and one line about what the page shows.
+// [spec:blobby:req:web.theme+1]
+fn title_row(crumbs: Element, title: &str, detail: &str) -> Element {
+    rsx! {
+        div { class: "blobby-title",
+            {crumbs}
+            Text { kind: TextKind::H1, element: TextElement::H1, content: "{title}" }
+            Text { kind: TextKind::Small, content: "{detail}" }
         }
     }
 }
@@ -191,12 +219,26 @@ fn failure<S: Clone + Send + Sync + 'static>(
     message: &str,
 ) -> Response {
     let body = rsx! {
-        Stack { gap: StackGap::Md,
-            Alert { tone: AlertTone::Danger, title: "Something went wrong", body: message }
-            Link { content: "Back to blobby", url: "/" }
+        div { class: "blobby-narrow",
+            Card { title: "Something went wrong", size: CardSize::Lg,
+                Alert { tone: AlertTone::Danger, title: "{status_label(status)}", body: message }
+                Link { content: "Back to your stores", url: "/" }
+            }
         }
     };
     render(ctx, status, "Something went wrong", body)
+}
+
+/// What kind of failure `status` is, for people rather than for HTTP.
+fn status_label(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::NOT_FOUND => "Not found",
+        StatusCode::FORBIDDEN => "Not allowed",
+        StatusCode::BAD_REQUEST => "Not understood",
+        StatusCode::CONFLICT => "Already taken",
+        StatusCode::SERVICE_UNAVAILABLE => "Unavailable for now",
+        _ => "Failed",
+    }
 }
 
 fn see_other(location: &str) -> poem::ResponseBuilder {
@@ -206,26 +248,56 @@ fn see_other(location: &str) -> poem::ResponseBuilder {
 }
 
 // [spec:blobby:req:web.home]
+fn welcome() -> Element {
+    rsx! {
+        div { class: "blobby-narrow blobby-welcome",
+            Card { title: "Sign in to blobby", size: CardSize::Lg,
+                Text {
+                    content: "blobby keeps the speech recordings Divvun's language teams collect. \
+                              Sign in with the GitHub account your team knows you by.",
+                }
+                a {
+                    class: button_class(
+                        ButtonHierarchy::Primary,
+                        ButtonTreatment::Solid,
+                        ButtonTone::Accent,
+                        ButtonSize::Md,
+                    ),
+                    href: "/auth/github",
+                    span { class: "nd-button__label", "Sign in with GitHub" }
+                }
+                Divider {}
+                Text {
+                    kind: TextKind::Small,
+                    content: "You see the stores of the GitHub teams you belong to.",
+                }
+            }
+        }
+    }
+}
+
+/// What someone may do in a store, as badges whose tone rises with the right.
+// [spec:blobby:req:web.home]
+fn rights(access: &StoreAccess) -> Vec<(&'static str, BadgeTone)> {
+    [
+        (access.read, "Read", BadgeTone::Neutral),
+        (access.upload, "Upload", BadgeTone::Info),
+        (access.delete, "Delete", BadgeTone::Warning),
+    ]
+    .into_iter()
+    .filter(|(may, _, _)| *may)
+    .map(|(_, right, tone)| (right, tone))
+    .collect()
+}
+
+// [spec:blobby:req:web.home]
 async fn home<V, M>(ctx: Context<State<V, M>>) -> Response
 where
     V: TokenVerifier + BrowserLogin + 'static,
     M: MembershipSource + 'static,
 {
     let Ok(session) = caller(ctx.req()) else {
-        let body = rsx! {
-            EmptyState {
-                title: "Speech data stores",
-                body: "Sign in with the GitHub account your language team knows you by.",
-                action: rsx! {
-                    Link {
-                        content: "Sign in with GitHub",
-                        url: "/auth/github",
-                        treatment: LinkTreatment::Outline,
-                    }
-                },
-            }
-        };
-        return render(&ctx, StatusCode::OK, "Sign in", body);
+        return render(&ctx, StatusCode::OK, "Sign in", welcome());
     };
     let stores = match ctx.state().permissions.stores(&session.data.login).await {
         Ok(stores) => stores,
@@ -238,31 +310,26 @@ where
             );
         }
     };
-    let rows: Vec<(String, Vec<&str>)> = stores
+    let login = &session.data.login;
+    let detail = match stores.len() {
+        1 => format!("Signed in as {login}, with one store"),
+        count => format!("Signed in as {login}, with {count} stores"),
+    };
+    let rows: Vec<(String, Vec<(&str, BadgeTone)>)> = stores
         .iter()
-        .map(|access| {
-            let rights = [
-                (access.read, "read"),
-                (access.upload, "upload"),
-                (access.delete, "delete"),
-            ];
-            let rights = rights
-                .into_iter()
-                .filter(|(may, _)| *may)
-                .map(|(_, right)| right);
-            (access.store.to_string(), rights.collect())
-        })
+        .map(|access| (access.store.to_string(), rights(access)))
         .collect();
     let body = rsx! {
-        Stack { gap: StackGap::Md,
-            Text { kind: TextKind::H1, element: TextElement::H1, content: "Your stores" }
-            if rows.is_empty() {
-                EmptyState {
-                    title: "No stores yet",
-                    body: "You may not read any store. Ask your language team to add you.",
-                }
-            } else {
-                Table { label: "Your stores", columns: vec![NdTrack::Fill(1), NdTrack::Auto],
+        {title_row(VNode::empty(), "Your stores", &detail)}
+        if rows.is_empty() {
+            EmptyState {
+                title: "No stores yet",
+                body: "You may not read any store. Ask your language team to add you.",
+            }
+        } else {
+            Table {
+                    label: "Each store holds one language's recordings",
+                    columns: vec![NdTrack::Fill(1), NdTrack::Auto],
                     TableRow {
                         TableHeaderCell { label: "Store" }
                         TableHeaderCell { label: "You may" }
@@ -273,15 +340,17 @@ where
                                 Link { content: "{store}", url: "/stores/{store}" }
                             }
                             TableCell {
-                                Stack { direction: StackDirection::Row, gap: StackGap::Xs,
-                                    for right in rights {
-                                        Badge { label: right }
+                                Stack {
+                                    direction: StackDirection::Row,
+                                    gap: StackGap::Xs,
+                                    wrap: true,
+                                    for (right, tone) in rights {
+                                        Badge { label: right, tone }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     };
@@ -466,7 +535,10 @@ where
     };
 
     let name = store.name.clone();
-    let mut crumbs = vec![(name.to_string(), listing_href(&name, None, None))];
+    let mut crumbs = vec![
+        ("Stores".to_owned(), "/".to_owned()),
+        (name.to_string(), listing_href(&name, None, None)),
+    ];
     if let Some(folder) = &folder {
         let segments: Vec<&str> = folder.segments().collect();
         for end in 1..=segments.len() {
@@ -525,52 +597,91 @@ where
             "Nothing is stored in that folder.",
         );
     }
+    let heading = crumbs
+        .last()
+        .map(|(label, _)| label.clone())
+        .unwrap_or_default();
+    let detail = match &folder {
+        Some(folder) => format!("Folder {folder} in the {name} store"),
+        None => format!("The top of the {name} store"),
+    };
+    let paged = page.is_some() || more.is_some();
+    let here = if paged { " on this page" } else { "" };
+    let total = human_size(files.iter().map(|file| file.bytes).sum());
+    let stats = [
+        (folders.len().to_string(), format!("Folders{here}")),
+        (files.len().to_string(), format!("Files{here}")),
+        (total, format!("Size of the files{here}")),
+    ];
     let last = crumbs.len() - 1;
+    let crumbs = rsx! {
+        Breadcrumb { label: "Folders",
+            for (index, (label, href)) in crumbs.into_iter().enumerate() {
+                if index > 0 {
+                    Text { kind: TextKind::Small, content: "/" }
+                }
+                Link { content: "{label}", url: "{href}", current: index == last }
+            }
+        }
+    };
     let body = rsx! {
-        Stack { gap: StackGap::Md,
-            Breadcrumb { label: "Folders",
-                for (index, (label, href)) in crumbs.into_iter().enumerate() {
-                    if index > 0 {
-                        Text { kind: TextKind::Small, content: "/" }
+        {title_row(crumbs, &heading, &detail)}
+        if empty {
+            EmptyState {
+                title: "Nothing is stored here yet",
+                body: "Files uploaded with `blobby upload` appear here.",
+            }
+        } else {
+            Grid { columns: GridColumns::N3, gap: GridGap::Md,
+                for (value, label) in stats {
+                    Card { size: CardSize::Sm,
+                        Stat {
+                            value,
+                            label,
+                            size: StatSize::Sm,
+                            tone: StatTone::Neutral,
+                            align: StatAlign::Start,
+                        }
                     }
-                    Link { content: "{label}", url: "{href}", current: index == last }
                 }
             }
-            if empty {
-                EmptyState {
-                    title: "Nothing is stored here yet",
-                    body: "Files uploaded with `blobby upload` appear here.",
-                }
-            } else {
-                Table {
-                    label: "{title}",
-                    columns: vec![NdTrack::Fill(3), NdTrack::Auto, NdTrack::Auto],
+        }
+        if !folders.is_empty() {
+            Table { label: "Folders", columns: vec![NdTrack::Fill(1)],
                     TableRow {
                         TableHeaderCell { label: "Name" }
-                        TableHeaderCell { label: "Size", align: TableHeaderCellAlign::End }
-                        TableHeaderCell { label: "BLAKE3" }
                     }
                     for folder in folders {
                         TableRow {
                             TableCell {
                                 Link { content: "{folder.name}", url: "{folder.href}" }
                             }
-                            TableCell {}
-                            TableCell {}
                         }
+                    }
+            }
+        }
+        if !files.is_empty() {
+            Table {
+                    label: "Files",
+                    columns: vec![
+                        NdTrack::Fill(1),
+                        NdTrack::Auto,
+                        NdTrack::HideBelow { min_width: 960, track: NdTrackSize::Auto },
+                        NdTrack::HideBelow { min_width: 640, track: NdTrackSize::Auto },
+                    ],
+                    TableRow {
+                        TableHeaderCell { label: "Name" }
+                        TableHeaderCell { label: "Size", align: TableHeaderCellAlign::End }
+                        TableHeaderCell { label: "BLAKE3" }
+                        TableHeaderCell { label: "Listen" }
                     }
                     for file in files {
                         TableRow {
                             TableCell {
-                                Stack { gap: StackGap::Xs,
-                                    if let Some(href) = &file.href {
-                                        Link { content: "{file.name}", url: "{href}" }
-                                        if file.audio {
-                                            audio { controls: true, preload: "none", src: "{href}" }
-                                        }
-                                    } else {
-                                        Text { content: "{file.name}" }
-                                    }
+                                if let Some(href) = &file.href {
+                                    Link { content: "{file.name}", url: "{href}" }
+                                } else {
+                                    Text { content: "{file.name}" }
                                 }
                             }
                             TableCell { align: TableCellAlign::End,
@@ -585,18 +696,27 @@ where
                                     Text { kind: TextKind::Small, content: "not recorded" }
                                 }
                             }
+                            TableCell {
+                                if let (Some(href), true) = (&file.href, file.audio) {
+                                    audio {
+                                        class: "blobby-player",
+                                        controls: true,
+                                        preload: "none",
+                                        src: "{href}",
+                                    }
+                                }
+                            }
                         }
                     }
-                }
             }
-            if let Some(more) = more {
-                a {
-                    class: more_link_class(),
-                    href: "{more}",
-                    aria_current: "false",
-                    "data-current": "false",
-                    span { class: "nd-link__content", "More files" }
-                }
+        }
+        if let Some(more) = more {
+            a {
+                class: more_link_class(),
+                href: "{more}",
+                aria_current: "false",
+                "data-current": "false",
+                span { class: "nd-link__content", "More files" }
             }
         }
     };

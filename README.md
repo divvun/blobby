@@ -20,9 +20,13 @@ handles the audio itself, and tools such as azcopy, rclone, and DVC work with th
 ## The web viewer's look
 
 The viewer draws its pages with [ndesign](https://github.com/necessary-nu/ndesign)'s Dioxus
-components in the `borealium` theme. They are exported into `vendor/ndesign-dioxus`, which is
-generated: never edit it. To update it, run the export from an ndesign checkout at a revision
-that has been pushed, then commit the result:
+components in the `borealium` theme, laid out as ndesign's dashboard recipe
+(`design/recipes/dashboard.styx`): a title row, stat cards, and tables. The only CSS of blobby's
+own is `crates/blobby-server/assets/page.css`, for the document around the components.
+
+The components are exported into `vendor/ndesign-dioxus`, which is generated: never edit it. To
+update it, run the export from an ndesign checkout at a revision that has been pushed, then
+commit the result:
 
 ```sh
 cd ../ndesign   # wherever ndesign is checked out

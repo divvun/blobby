@@ -31,5 +31,5 @@ The web viewer lets people sign in through GitHub in a browser, browse the store
 
 ## Look
 
-> [spec:blobby:req:web.theme]
-> The viewer MUST draw its pages with the components of ndesign's Dioxus package in the `borealium` theme, exported by `ndesign export` into `vendor/ndesign-dioxus` and built without its `dx-assets` and `markdown` features. It MUST serve that package's stylesheets and fonts from the server binary, below `/assets/ndesign/`, and link the stylesheets through frosh's fingerprinted URLs, so a page loads nothing from another site.
+> [spec:blobby:req:web.theme+1]
+> The viewer MUST draw its pages with the components of ndesign's Dioxus package in the `borealium` theme, exported by `ndesign export` into `vendor/ndesign-dioxus` and built without its `dx-assets` and `markdown` features, and lay them out as ndesign's dashboard recipe does: a title row under the navigation bar, `Stat` cards in a `Grid` for what a folder holds, and `Table`s for stores, folders and files, whose less needed columns drop out on narrow screens. It MUST serve that package's stylesheets and fonts from the server binary, below `/assets/ndesign/`, and its own page stylesheet, which styles only the document around ndesign's `Screen` and blobby's own elements, below `/assets/blobby/`, and link the stylesheets through frosh's fingerprinted URLs, so a page loads nothing from another site.
