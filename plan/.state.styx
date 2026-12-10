@@ -69,12 +69,12 @@ rule_versions (
     {id storage.sas.signature, version 0}
     {id storage.sas.upload-link, version 0}
     {id web, version 0}
-    {id web.browse, version 0}
+    {id web.browse, version 1}
     {id web.home, version 0}
     {id web.login.finish, version 0}
     {id web.login.start, version 0}
     {id web.logout, version 0}
-    {id web.playback, version 0}
+    {id web.playback, version 1}
 )
 
 derived_priorities (
@@ -402,6 +402,16 @@ impl_evidence (
         {id web.login.finish, version 0}
         {id web.login.start, version 0}
         {id web.logout, version 0}
+    )}
+    {id web.paths, covered_rules (
+        web.browse
+        web.playback
+    ), covered_claims (
+        {impl_name main, rule web.browse}
+        {impl_name main, rule web.playback}
+    ), rule_versions_seen (
+        {id web.browse, version 1}
+        {id web.playback, version 1}
     )}
     {id web.playback, covered_rules (
         storage.sas.blob-read-link

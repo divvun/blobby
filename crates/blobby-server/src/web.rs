@@ -177,7 +177,7 @@ where
 }
 
 /// A size for people: bytes below a KiB, else one decimal of the largest binary unit that fits.
-// [spec:blobby:req:web.browse]
+// [spec:blobby:req:web.browse+1]
 fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
     if bytes < 1024 {
@@ -193,18 +193,22 @@ fn human_size(bytes: u64) -> String {
 }
 
 /// The address of `store`'s listing of `folder`, from the page starting at `page`.
-// [spec:blobby:req:web.browse]
+// [spec:blobby:req:web.browse+1]
 fn listing_href(store: &StoreName, folder: Option<&str>, page: Option<&str>) -> String {
-    let mut query = form_urlencoded::Serializer::new(String::new());
-    if let Some(folder) = folder {
-        query.append_pair("prefix", folder);
+    let mut url = Url::parse("http://blobby/stores").expect("a valid base");
+    {
+        let mut segments = url.path_segments_mut().expect("an http URL has a path");
+        segments.push(store.as_str());
+        if let Some(folder) = folder {
+            segments.extend(folder.split('/'));
+        }
     }
     if let Some(page) = page {
-        query.append_pair("page", page);
+        url.query_pairs_mut().append_pair("page", page);
     }
-    match query.finish() {
-        query if query.is_empty() => format!("/stores/{store}"),
-        query => format!("/stores/{store}?{query}"),
+    match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_owned(),
     }
 }
 
@@ -223,8 +227,8 @@ struct File {
 }
 
 /// The caller's session, or else a redirect that signs them in and brings them back here.
-// [spec:blobby:req:web.browse]
-// [spec:blobby:req:web.playback]
+// [spec:blobby:req:web.browse+1]
+// [spec:blobby:req:web.playback+1]
 fn signed_in<S: Clone + Send + Sync + 'static>(ctx: &Context<S>) -> Result<Session, Response> {
     caller(ctx.req()).map_err(|_| {
         let here = ctx
@@ -238,8 +242,8 @@ fn signed_in<S: Clone + Send + Sync + 'static>(ctx: &Context<S>) -> Result<Sessi
 }
 
 /// The store the `store` path parameter names, when it is configured and `session` may read it.
-// [spec:blobby:req:web.browse]
-// [spec:blobby:req:web.playback]
+// [spec:blobby:req:web.browse+1]
+// [spec:blobby:req:web.playback+1]
 async fn readable_store<V, M>(
     ctx: &Context<State<V, M>>,
     session: &Session,
@@ -282,17 +286,17 @@ where
 }
 
 /// The address that plays or opens the file at `path`.
-// [spec:blobby:req:web.playback]
+// [spec:blobby:req:web.playback+1]
 fn file_href(store: &StoreName, path: &BlobPath) -> String {
-    let mut url = Url::parse("http://blobby/stores").expect("a valid base");
+    let mut url = Url::parse("http://blobby/files").expect("a valid base");
     url.path_segments_mut()
         .expect("an http URL has a path")
-        .extend([store.as_str(), "files"])
+        .push(store.as_str())
         .extend(path.segments());
     url.path().to_owned()
 }
 
-// [spec:blobby:req:web.browse]
+// [spec:blobby:req:web.browse+1]
 async fn browse<V, M>(ctx: Context<State<V, M>>) -> Response
 where
     V: TokenVerifier + BrowserLogin + 'static,
@@ -308,17 +312,19 @@ where
     };
     let state = ctx.state().clone();
     let folder = match ctx
-        .query_param("prefix")
-        .filter(|prefix| !prefix.is_empty())
+        .param("folder")
+        .map(|folder| folder.strip_suffix('/').unwrap_or(folder))
+        .filter(|folder| !folder.is_empty())
     {
         None => None,
-        Some(prefix) => match BlobPath::parse(&prefix) {
+        Some(folder) => match BlobPath::parse(folder) {
             Ok(folder) => Some(folder),
             Err(_) => {
                 return failure(&ctx, StatusCode::BAD_REQUEST, "That is not a folder name.");
             }
         },
     };
+    let page = ctx.query_param("page");
     let below = folder
         .as_ref()
         .map(|folder| format!("{folder}/"))
@@ -328,14 +334,11 @@ where
         Access::Read,
         Timestamp::now() + OWN_LINK_LIFETIME,
     ) {
-        Ok(link) => {
-            let page = ctx.query_param("page");
-            state
-                .blobs
-                .list_level(link.url(), &below, page.as_deref())
-                .await
-                .map_err(|error| error.to_string())
-        }
+        Ok(link) => state
+            .blobs
+            .list_level(link.url(), &below, page.as_deref())
+            .await
+            .map_err(|error| error.to_string()),
         Err(error) => Err(error.to_string()),
     };
     let level = match listed {
@@ -403,6 +406,13 @@ where
         None => name.to_string(),
     };
     let empty = folders.is_empty() && files.is_empty();
+    if empty && page.is_none() && folder.is_some() {
+        return failure(
+            &ctx,
+            StatusCode::NOT_FOUND,
+            "Nothing is stored in that folder.",
+        );
+    }
     let body = rsx! {
         nav {
             for (index, (label, href)) in crumbs.into_iter().enumerate() {
@@ -456,13 +466,20 @@ where
             }
         }
         if let Some(more) = more {
-            p { a { href: "{more}", "More files" } }
+            p {
+                a {
+                    href: "{more}",
+                    "aria-current": "false",
+                    "data-current": "false",
+                    "More files"
+                }
+            }
         }
     };
     render(&ctx, StatusCode::OK, &title, body)
 }
 
-// [spec:blobby:req:web.playback]
+// [spec:blobby:req:web.playback+1]
 // [spec:blobby:req:http.audit]
 async fn play<V, M>(ctx: Context<State<V, M>>) -> Response
 where
@@ -677,7 +694,8 @@ where
         .rsx_app_wrapper(document::<State<V, M>>)
         .get("/", home::<V, M>)
         .get("/stores/:store", browse::<V, M>)
-        .get("/stores/:store/files/*path", play::<V, M>)
+        .get("/stores/:store/*folder", browse::<V, M>)
+        .get("/files/:store/*path", play::<V, M>)
         .get("/auth/github", start_login::<V, M>)
         .get("/auth/github/callback", finish_login::<V, M>)
         .post("/auth/logout", logout::<V, M>)
@@ -690,7 +708,7 @@ mod tests {
     // [spec:blobby:req:web.login.start/test]
     #[test]
     fn only_paths_on_this_site_are_returned_to() {
-        for path in ["/", "/stores/sme", "/stores/sme?prefix=a%2Fb"] {
+        for path in ["/", "/stores/sme", "/stores/sme/a/b?page=x"] {
             assert!(is_local_path(path), "{path}");
         }
         for path in [
@@ -709,7 +727,7 @@ mod tests {
         )));
     }
 
-    // [spec:blobby:req:web.browse/test]
+    // [spec:blobby:req:web.browse+1/test]
     #[test]
     fn sizes_and_listing_addresses_read_well() {
         assert_eq!(human_size(0), "0 B");
@@ -721,19 +739,19 @@ mod tests {
         let sme = StoreName::parse("sme").unwrap();
         assert_eq!(listing_href(&sme, None, None), "/stores/sme");
         assert_eq!(
-            listing_href(&sme, Some("čállin/take 1+2"), Some("m&k")),
-            "/stores/sme?prefix=%C4%8D%C3%A1llin%2Ftake+1%2B2&page=m%26k"
+            listing_href(&sme, Some("čállin/take 1+2#?"), Some("m&k")),
+            "/stores/sme/%C4%8D%C3%A1llin/take%201+2%23%3F?page=m%26k"
         );
     }
 
-    // [spec:blobby:req:web.playback/test]
+    // [spec:blobby:req:web.playback+1/test]
     #[test]
     fn file_addresses_encode_each_segment() {
         let sme = StoreName::parse("sme").unwrap();
         let path = BlobPath::parse("čállin/take #1?.wav").unwrap();
         assert_eq!(
             file_href(&sme, &path),
-            "/stores/sme/files/%C4%8D%C3%A1llin/take%20%231%3F.wav"
+            "/files/sme/%C4%8D%C3%A1llin/take%20%231%3F.wav"
         );
     }
 

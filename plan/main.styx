@@ -514,7 +514,7 @@ children (
                 id web.browse
                 title "Browse the stores a user may read"
                 implements {
-                    main ([spec:blobby:req:web.browse] [spec:blobby:req:storage.blobs.list-level])
+                    main ([spec:blobby:req:storage.blobs.list-level])
                 }
                 deps (web.login api.links storage.blobs)
                 log (
@@ -531,7 +531,7 @@ children (
                 id web.playback
                 title "Play audio through short-lived read links"
                 implements {
-                    main ([spec:blobby:req:web.playback] [spec:blobby:req:storage.sas.blob-read-link])
+                    main ([spec:blobby:req:storage.sas.blob-read-link])
                 }
                 deps (web.browse)
                 log (
@@ -548,7 +548,18 @@ children (
                 id web.paths
                 title "Folders and files in the URL path, so only the current page is marked current"
                 kind @fix
+                implements {
+                    main ([spec:blobby:req:web.browse] [spec:blobby:req:web.playback])
+                }
                 deps (web.browse web.playback)
+                log (
+                    {
+                        at 2026-12-10T13:06:59.304348Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

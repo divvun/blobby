@@ -315,7 +315,7 @@ fn link_to(body: &str, text: &str) -> Option<String> {
     Some(body[start..end].replace("&amp;", "&"))
 }
 
-// [spec:blobby:req:web.browse/test]
+// [spec:blobby:req:web.browse+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn stores_are_browsed_a_folder_at_a_time() {
@@ -330,11 +330,11 @@ async fn stores_are_browsed_a_folder_at_a_time() {
         blobby.put(&BlobPath::parse(path).unwrap(), contents).await;
     }
     let browser = Browser::default();
-    let page = browser.get(&blobby, "/stores/sme?prefix=takes").await;
+    let page = browser.get(&blobby, "/stores/sme/takes").await;
     assert_eq!(page.status, StatusCode::SEE_OTHER);
     assert_eq!(
         page.location.as_deref(),
-        Some("/auth/github?return_to=%2Fstores%2Fsme%3Fprefix%3Dtakes")
+        Some("/auth/github?return_to=%2Fstores%2Fsme%2Ftakes")
     );
 
     let user = github_user();
@@ -353,6 +353,13 @@ async fn stores_are_browsed_a_folder_at_a_time() {
         "the next page holds the folder"
     );
 
+    assert_eq!(top.body.matches(r#"aria-current="page""#).count(), 1);
+    assert!(
+        top.body
+            .contains(r#"aria-current="false" data-current="false">More files</a>"#),
+        "{}",
+        top.body
+    );
     let more = link_to(&top.body, "More files").unwrap();
     assert!(more.starts_with("/stores/sme?page="), "{more}");
     let rest = browser.get(&blobby, &more).await;
@@ -360,35 +367,41 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     assert!(!rest.body.contains("a.wav"));
     assert!(link_to(&rest.body, "More files").is_none());
     let takes = link_to(&rest.body, "takes/").unwrap();
-    assert_eq!(takes, "/stores/sme?prefix=takes");
+    assert_eq!(takes, "/stores/sme/takes");
 
     let folder = browser.get(&blobby, &takes).await;
     assert_eq!(folder.status, StatusCode::OK);
     assert!(folder.body.contains("<title>takes in sme · blobby</title>"));
     assert_eq!(link_to(&folder.body, "sme").as_deref(), Some("/stores/sme"));
+    assert!(
+        folder
+            .body
+            .contains(r#"<a href="/stores/sme" data-ancestor="true" aria-current="true">sme</a>"#)
+    );
+    assert!(folder.body.contains(
+        r#"<a href="/stores/sme/takes" data-current="true" aria-current="page">takes</a>"#
+    ));
+    assert_eq!(folder.body.matches(r#"aria-current="page""#).count(), 1);
     assert_eq!(
         link_to(&folder.body, "2026/").as_deref(),
-        Some("/stores/sme?prefix=takes%2F2026")
+        Some("/stores/sme/takes/2026")
     );
     assert!(folder.body.contains(">two.wav</a>"));
     assert!(folder.body.contains(">2.9 KiB<"), "{}", folder.body);
 
-    let deeper = browser
-        .get(&blobby, "/stores/sme?prefix=takes%2F2026")
-        .await;
+    let deeper = browser.get(&blobby, "/stores/sme/takes/2026/").await;
     assert!(deeper.body.contains(">one.wav</a>"));
     assert_eq!(
         link_to(&deeper.body, "takes").as_deref(),
-        Some("/stores/sme?prefix=takes")
+        Some("/stores/sme/takes")
     );
-    let empty = browser.get(&blobby, "/stores/sme?prefix=nothing").await;
-    assert!(empty.body.contains("Nothing is stored here."));
 
     for (path, status) in [
         ("/stores/smj", StatusCode::FORBIDDEN),
         ("/stores/sma", StatusCode::NOT_FOUND),
         ("/stores/NOT-A-STORE", StatusCode::NOT_FOUND),
-        ("/stores/sme?prefix=..%2Fescape", StatusCode::BAD_REQUEST),
+        ("/stores/sme/nothing", StatusCode::NOT_FOUND),
+        ("/stores/sme/a%5Cb", StatusCode::BAD_REQUEST),
     ] {
         let page = browser.get(&blobby, path).await;
         assert_eq!(page.status, status, "{path}");
@@ -401,7 +414,7 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     );
 }
 
-// [spec:blobby:req:web.playback/test]
+// [spec:blobby:req:web.playback+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn recordings_play_through_one_audited_blob_link() {
@@ -411,7 +424,7 @@ async fn recordings_play_through_one_audited_blob_link() {
     blobby
         .put(&BlobPath::parse("takes/notes.txt").unwrap(), b"notes")
         .await;
-    let address = "/stores/sme/files/takes/%C4%8D%C3%A1llin%201.wav";
+    let address = "/files/sme/takes/%C4%8D%C3%A1llin%201.wav";
 
     let browser = Browser::default();
     let page = browser.get(&blobby, address).await;
@@ -420,12 +433,12 @@ async fn recordings_play_through_one_audited_blob_link() {
         page.location
             .as_deref()
             .unwrap()
-            .starts_with("/auth/github?return_to=%2Fstores%2Fsme%2Ffiles%2F")
+            .starts_with("/auth/github?return_to=%2Ffiles%2Fsme%2Ftakes%2F")
     );
 
     let user = github_user();
     browser.sign_in(&blobby, &user).await;
-    let listing = browser.get(&blobby, "/stores/sme?prefix=takes").await;
+    let listing = browser.get(&blobby, "/stores/sme/takes").await;
     assert_eq!(listing.status, StatusCode::OK);
     assert_eq!(
         link_to(&listing.body, "čállin 1.wav").as_deref(),
@@ -455,9 +468,9 @@ async fn recordings_play_through_one_audited_blob_link() {
         ]
     );
 
-    let page = browser.get(&blobby, "/stores/smj/files/a.wav").await;
+    let page = browser.get(&blobby, "/files/smj/a.wav").await;
     assert_eq!(page.status, StatusCode::FORBIDDEN);
-    let page = browser.get(&blobby, "/stores/sme/files/a%5Cb.wav").await;
+    let page = browser.get(&blobby, "/files/sme/a%5Cb.wav").await;
     assert_eq!(page.status, StatusCode::BAD_REQUEST);
 
     let unreachable = pgorm::connect("postgresql://blobby@127.0.0.1:1/blobby".parse().unwrap());
