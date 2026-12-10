@@ -35,6 +35,8 @@ pub enum BlobError {
     TooLarge(u64),
     #[error("storage sent a listing that could not be read")]
     Listing,
+    #[error("could not get an upload link: {0}")]
+    Link(Box<dyn std::error::Error + Send + Sync>),
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -82,6 +84,20 @@ fn blob_url(link: &Url, path: &BlobPath) -> Url {
         .pop_if_empty()
         .extend(path.segments());
     url
+}
+
+/// Where `Blobs::upload_file` gets the upload link for each request it makes, so a caller can
+/// replace one that is running out in the middle of a file.
+// [spec:blobby:req:storage.blobs.upload-renewal]
+pub trait UploadLink: Sync {
+    fn url(&self) -> impl Future<Output = Result<Url, BlobError>> + Send;
+}
+
+// [spec:blobby:req:storage.blobs.upload-renewal]
+impl UploadLink for Url {
+    async fn url(&self) -> Result<Url, BlobError> {
+        Ok(self.clone())
+    }
 }
 
 // [spec:blobby:req:storage.blobs.content-type]
@@ -342,11 +358,12 @@ impl Blobs {
         }
     }
 
-    /// Uploads `file` through `upload_link`, which names the one blob at `path`.
+    /// Uploads `file` through the links `upload_link` gives, which name the one blob at `path`.
     // [spec:blobby:req:storage.blobs.upload]
+    // [spec:blobby:req:storage.blobs.upload-renewal]
     pub async fn upload_file(
         &self,
-        upload_link: &Url,
+        upload_link: &impl UploadLink,
         path: &BlobPath,
         file: &Path,
         blake3: Blake3Hash,
@@ -357,14 +374,13 @@ impl Blobs {
         if blocks > MAX_BLOCKS {
             return Err(BlobError::TooLarge(size));
         }
-        let url = upload_link.clone();
         let mut source = tokio::fs::File::open(file).await?;
 
         if blocks == 1 {
             let mut body = Vec::with_capacity(size as usize);
             source.read_to_end(&mut body).await?;
             let response = self
-                .creating(url, path, blake3)
+                .creating(upload_link.url().await?, path, blake3)
                 .header("x-ms-blob-type", "BlockBlob")
                 .body(body)
                 .send()
@@ -389,32 +405,30 @@ impl Blobs {
             Ok::<_, BlobError>(Some(((index, block), (source, index + 1))))
         });
         reads
-            .map_ok(|(index, block)| {
-                let mut put = url.clone();
+            .map_ok(|(index, block)| async move {
+                let mut put = upload_link.url().await?;
                 put.query_pairs_mut()
                     .append_pair("comp", "block")
                     .append_pair("blockid", &block_id(index));
-                async move {
-                    let response = self
-                        .request(reqwest::Method::PUT, put)
-                        .body(block)
-                        .send()
-                        .await?;
-                    if response.status() == StatusCode::CREATED {
-                        Ok(())
-                    } else {
-                        Err(refused(
-                            &response,
-                            format!("uploading block {index} of {path}"),
-                        ))
-                    }
+                let response = self
+                    .request(reqwest::Method::PUT, put)
+                    .body(block)
+                    .send()
+                    .await?;
+                if response.status() == StatusCode::CREATED {
+                    Ok(())
+                } else {
+                    Err(refused(
+                        &response,
+                        format!("uploading block {index} of {path}"),
+                    ))
                 }
             })
             .try_buffer_unordered(BLOCKS_IN_FLIGHT)
             .try_collect::<()>()
             .await?;
 
-        let mut commit = url;
+        let mut commit = upload_link.url().await?;
         commit.query_pairs_mut().append_pair("comp", "blocklist");
         let response = self
             .creating(commit, path, blake3)

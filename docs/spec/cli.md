@@ -58,3 +58,6 @@
 
 > [spec:blobby:req:cli.manifest.download]
 > `blobby download --manifest <file> [--to <dir>]` MUST download exactly the files the manifest lists, from the store it names, as `blobby download` downloads files, except that each file's BLAKE3 hash MUST agree with the manifest's, and a destination that already exists is skipped only when it agrees with the manifest. It MUST refuse, downloading nothing, a manifest that `Manifest::parse` rejects, and MUST NOT accept a store or paths beside `--manifest`.
+
+> [spec:blobby:req:cli.upload.renew]
+> `blobby upload` MUST ask the server for a new upload link for the same path before a request when the link it holds has less than a minute left, so a file whose upload outlasts one link still completes. When the server then answers `Conflict`, the path was taken meanwhile, and the file MUST be treated as `cli.upload.send` treats a path found taken.

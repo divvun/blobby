@@ -25,6 +25,7 @@ rule_versions (
     {id cli.session.file, version 0}
     {id cli.token, version 0}
     {id cli.upload.plan, version 0}
+    {id cli.upload.renew, version 0}
     {id cli.upload.send, version 0}
     {id config, version 0}
     {id config.secrets, version 0}
@@ -59,6 +60,7 @@ rule_versions (
     {id storage.blobs.list, version 0}
     {id storage.blobs.list-level, version 0}
     {id storage.blobs.upload, version 0}
+    {id storage.blobs.upload-renewal, version 0}
     {id storage.container-name, version 0}
     {id storage.sas.blob-read-link, version 0}
     {id storage.sas.container-creation, version 0}
@@ -85,9 +87,11 @@ derived_priorities (
     {id cli.login, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.ls, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.manifest, priority 7, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.progress, priority 8, derived_at 2026-12-10T13:06:51.469884Z}
     {id cli.rm, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.token, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.upload, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.upload-renewal, priority 7, derived_at 2026-12-10T13:06:51.469884Z}
     {id core.api, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
     {id core.manifest, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
     {id core.names, priority 1, derived_at 2026-12-10T09:49:23.993996Z}
@@ -98,6 +102,7 @@ derived_priorities (
     {id storage.sas, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
     {id web.browse, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
     {id web.login, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
+    {id web.paths, priority 8, derived_at 2026-12-10T13:06:51.469884Z}
     {id web.playback, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
 )
 
@@ -260,6 +265,16 @@ impl_evidence (
     ), rule_versions_seen (
         {id cli.upload.plan, version 0}
         {id cli.upload.send, version 0}
+    )}
+    {id cli.upload-renewal, covered_rules (
+        cli.upload.renew
+        storage.blobs.upload-renewal
+    ), covered_claims (
+        {impl_name main, rule cli.upload.renew}
+        {impl_name main, rule storage.blobs.upload-renewal}
+    ), rule_versions_seen (
+        {id cli.upload.renew, version 0}
+        {id storage.blobs.upload-renewal, version 0}
     )}
     {id core.api, covered_rules (
         api

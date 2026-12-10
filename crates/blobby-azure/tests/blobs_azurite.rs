@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use blobby_azure::{Access, Account, BlobError, Blobs, ContainerName, StoreLink};
+use blobby_azure::{Access, Account, BlobError, Blobs, ContainerName, StoreLink, UploadLink};
 use blobby_core::{Blake3Hash, BlobPath};
 use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, StatusCode};
@@ -321,4 +321,93 @@ async fn listings_follow_pages_and_prefixes_and_deletes_remove() {
         Err(BlobError::Refused { status: 403, .. })
     ));
     assert_eq!(blobs.list(&store.read, None).await.unwrap().len(), 5);
+}
+
+/// Signs a fresh upload link, a minute longer each time, for every request, and fails from the
+/// `fail_from`th request on.
+struct FreshLinks<'a> {
+    store: &'a Store,
+    path: BlobPath,
+    given: std::sync::Mutex<Vec<String>>,
+    fail_from: usize,
+}
+
+impl UploadLink for FreshLinks<'_> {
+    async fn url(&self) -> Result<Url, BlobError> {
+        let mut given = self.given.lock().unwrap();
+        if given.len() + 1 >= self.fail_from {
+            return Err(BlobError::Link("the server went away".into()));
+        }
+        let minutes = 10 + given.len() as i64;
+        let link = self
+            .store
+            .account
+            .upload_link(
+                &self.store.container,
+                &self.path,
+                Timestamp::now() + SignedDuration::from_mins(minutes),
+            )
+            .unwrap();
+        let signature = link
+            .url()
+            .query_pairs()
+            .find(|(key, _)| key == "sig")
+            .unwrap()
+            .1
+            .into_owned();
+        given.push(signature);
+        Ok(link.url().clone())
+    }
+}
+
+// [spec:blobby:req:storage.blobs.upload-renewal/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn uploads_ask_for_a_link_before_each_request() {
+    let store = store().await;
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = Blobs::default().with_block_size(1024);
+    let contents: Vec<u8> = (0..5000_u32).map(|i| (i % 241) as u8).collect();
+    let (local, hash) = file(dir.path(), "long.wav", &contents);
+
+    let links = FreshLinks {
+        store: &store,
+        path: path("takes/long.wav"),
+        given: Default::default(),
+        fail_from: usize::MAX,
+    };
+    blobs
+        .upload_file(&links, &links.path, &local, hash)
+        .await
+        .unwrap();
+    let given = links.given.into_inner().unwrap();
+    assert_eq!(given.len(), 6, "five blocks and the commit");
+    let distinct: std::collections::HashSet<&String> = given.iter().collect();
+    assert_eq!(distinct.len(), 6, "each request used the link it was given");
+    let mut received = Vec::new();
+    let arrived = blobs
+        .download(&store.read, &path("takes/long.wav"), &mut received)
+        .await
+        .unwrap();
+    assert_eq!(received, contents);
+    assert!(arrived.verified);
+
+    let failing = FreshLinks {
+        store: &store,
+        path: path("takes/failed.wav"),
+        given: Default::default(),
+        fail_from: 3,
+    };
+    let failed = blobs
+        .upload_file(&failing, &failing.path, &local, hash)
+        .await;
+    assert!(matches!(failed, Err(BlobError::Link(_))), "{failed:?}");
+    assert!(
+        blobs
+            .properties(&store.read, &path("takes/failed.wav"))
+            .await
+            .unwrap()
+            .is_none(),
+        "nothing is committed"
+    );
 }

@@ -454,6 +454,31 @@ children (
                     }
                 )
             }
+
+            {
+                id cli.upload-renewal
+                title "Renew upload links during an upload that outlasts one"
+                kind @fix
+                implements {
+                    main ([spec:blobby:req:cli.upload.renew] [spec:blobby:req:storage.blobs.upload-renewal])
+                }
+                deps (cli.upload)
+                log (
+                    {
+                        at 2026-12-10T13:03:48.766922Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id cli.progress
+                title "Progress bars on a terminal, --quiet, and upload --dry-run"
+                kind @feat
+                deps (cli.upload-renewal cli.download cli.manifest)
+            }
         )
     }
 
@@ -517,6 +542,13 @@ children (
                         text "Todo → Doing (nplan start)"
                     }
                 )
+            }
+
+            {
+                id web.paths
+                title "Folders and files in the URL path, so only the current page is marked current"
+                kind @fix
+                deps (web.browse web.playback)
             }
         )
     }

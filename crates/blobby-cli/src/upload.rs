@@ -7,14 +7,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use blobby_azure::{BlobError, Blobs};
-use blobby_core::{Blake3Hash, BlobPath, StoreName, api::ErrorCode};
+use blobby_azure::{BlobError, Blobs, UploadLink};
+use blobby_core::{
+    Blake3Hash, BlobPath, StoreName,
+    api::{ErrorCode, LinkResponse},
+};
 use futures_util::{StreamExt as _, stream};
+use jiff::Timestamp;
+use tokio::sync::Mutex;
+use url::Url;
 
 use crate::{
     CliError, SignedIn,
     client::ClientError,
-    transfer::{ReadLink, hash_of},
+    transfer::{LINK_MARGIN, ReadLink, hash_of},
 };
 
 const UPLOADS_IN_FLIGHT: usize = 4;
@@ -113,6 +119,7 @@ pub fn plan(locals: &[PathBuf], folder: Option<&BlobPath>) -> Result<Plan, CliEr
     })
 }
 
+#[derive(Debug)]
 enum Sent {
     Uploaded,
     AlreadyThere,
@@ -128,6 +135,34 @@ enum SendError {
     Server(#[from] ClientError),
     #[error(transparent)]
     Storage(#[from] BlobError),
+}
+
+/// The upload link for one path, replaced before it runs out.
+// [spec:blobby:req:cli.upload.renew]
+struct UploadLinks<'a> {
+    signed_in: &'a SignedIn,
+    store: &'a StoreName,
+    path: &'a BlobPath,
+    current: Mutex<LinkResponse>,
+}
+
+// [spec:blobby:req:cli.upload.renew]
+impl UploadLink for UploadLinks<'_> {
+    async fn url(&self) -> Result<Url, BlobError> {
+        let mut current = self.current.lock().await;
+        if current.expires_at <= Timestamp::now() + LINK_MARGIN {
+            *current = self
+                .signed_in
+                .client
+                .upload_link(self.store, self.path)
+                .await
+                .map_err(|error| match error.code() {
+                    Some(ErrorCode::Conflict) => BlobError::Exists(self.path.clone()),
+                    _ => BlobError::Link(Box::new(error)),
+                })?;
+        }
+        Ok(current.url.clone())
+    }
 }
 
 /// Whether the file stored at `file.path` is the one that hashes to `hash`.
@@ -161,8 +196,14 @@ async fn send(
         }
         Err(error) => return Err(error.into()),
     };
+    let links = UploadLinks {
+        signed_in,
+        store,
+        path: &file.path,
+        current: Mutex::new(upload),
+    };
     match blobs
-        .upload_file(&upload.url, &file.path, &file.local, hash)
+        .upload_file(&links, &file.path, &file.local, hash)
         .await
     {
         Ok(()) => Ok(Sent::Uploaded),
@@ -247,7 +288,178 @@ pub async fn upload(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use jiff::SignedDuration;
+    use poem::{
+        Request, Response, Route, Server,
+        endpoint::make,
+        http::StatusCode,
+        listener::{Acceptor as _, Listener as _, TcpListener},
+        post,
+    };
+    use secrecy::SecretString;
+    use serde_json::json;
+
     use super::*;
+    use crate::session::{SessionStore, StoredSession};
+
+    /// A blobby server and a blob store in one: upload links last `lifetime`, the server refuses
+    /// them as taken from the `taken_from`th on, and every blob request is recorded.
+    struct Fake {
+        lifetime: SignedDuration,
+        taken_from: usize,
+        links: AtomicUsize,
+        requests: std::sync::Mutex<Vec<(String, Option<String>, String)>>,
+    }
+
+    async fn serve(fake: Fake) -> (Url, Arc<Fake>) {
+        let fake = Arc::new(fake);
+        let acceptor = TcpListener::bind("127.0.0.1:0")
+            .into_acceptor()
+            .await
+            .unwrap();
+        let address = *acceptor.local_addr()[0].as_socket_addr().unwrap();
+        let base = Url::parse(&format!("http://{address}/")).unwrap();
+        let (f, blob_base) = (fake.clone(), base.clone());
+        let uploads = make(move |_| {
+            let (fake, base) = (f.clone(), blob_base.clone());
+            async move {
+                let number = fake.links.fetch_add(1, Ordering::SeqCst);
+                if number + 1 >= fake.taken_from {
+                    let body = json!({ "code": "conflict", "message": "taken" });
+                    return Response::builder()
+                        .status(StatusCode::CONFLICT)
+                        .content_type("application/json")
+                        .body(body.to_string());
+                }
+                let body = json!({
+                    "url": base.join(&format!("blob/take.wav?sig={number}")).unwrap(),
+                    "expires_at": Timestamp::now() + fake.lifetime,
+                });
+                Response::builder()
+                    .content_type("application/json")
+                    .body(body.to_string())
+            }
+        });
+        let read_base = base.clone();
+        let links = make(move |_| {
+            let base = read_base.clone();
+            async move {
+                let body = json!({
+                    "url": base.join("blob?sig=read").unwrap(),
+                    "expires_at": Timestamp::now() + SignedDuration::from_hours(1),
+                });
+                Response::builder()
+                    .content_type("application/json")
+                    .body(body.to_string())
+            }
+        });
+        let f = fake.clone();
+        let blob = make(move |request: Request| {
+            let fake = f.clone();
+            async move {
+                let query: std::collections::HashMap<String, String> =
+                    url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+                        .into_owned()
+                        .collect();
+                fake.requests.lock().unwrap().push((
+                    request.method().to_string(),
+                    query.get("comp").cloned(),
+                    query["sig"].clone(),
+                ));
+                match request.method().as_str() {
+                    "PUT" => Response::builder().status(StatusCode::CREATED).finish(),
+                    _ => Response::builder().status(StatusCode::NOT_FOUND).finish(),
+                }
+            }
+        });
+        let app = Route::new()
+            .at("/api/v1/stores/sme/uploads", post(uploads))
+            .at("/api/v1/stores/sme/links", post(links))
+            .at("/blob/take.wav", blob);
+        tokio::spawn(Server::new_with_acceptor(acceptor).run(app));
+        (base, fake)
+    }
+
+    /// Sends a ten-byte file in four-byte blocks through `fake`.
+    async fn send_through(fake: Fake) -> (Result<Sent, SendError>, Arc<Fake>) {
+        let (server, fake) = serve(fake).await;
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = SessionStore::new(dir.path().join("config"));
+        sessions
+            .save(&StoredSession {
+                server,
+                token: SecretString::from("trapezia_session.v1.stored"),
+                login: "octocat".to_owned(),
+                expires_at: Timestamp::now() + SignedDuration::from_hours(1),
+            })
+            .unwrap();
+        let signed_in = crate::signed_in(&reqwest::Client::new(), &sessions, None).unwrap();
+        let local = dir.path().join("take.wav");
+        fs::write(&local, b"0123456789").unwrap();
+        let file = Planned {
+            local,
+            path: BlobPath::parse("take.wav").unwrap(),
+        };
+        let sme = StoreName::parse("sme").unwrap();
+        let blobs = Blobs::default().with_block_size(4);
+        let link = ReadLink::new(&signed_in, &sme);
+        let sent = send(&signed_in, &sme, &blobs, &link, &file).await;
+        (sent, fake)
+    }
+
+    fn fake(lifetime: SignedDuration, taken_from: usize) -> Fake {
+        Fake {
+            lifetime,
+            taken_from,
+            links: AtomicUsize::new(0),
+            requests: Default::default(),
+        }
+    }
+
+    // [spec:blobby:req:cli.upload.renew/test]
+    #[tokio::test]
+    async fn upload_links_are_renewed_before_they_run_out() {
+        let (sent, lasting) = send_through(fake(SignedDuration::from_hours(1), usize::MAX)).await;
+        assert!(matches!(sent, Ok(Sent::Uploaded)));
+        assert_eq!(lasting.links.load(Ordering::SeqCst), 1);
+        let requests = lasting.requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 4, "three blocks and the commit");
+        assert!(requests.iter().all(|(_, _, sig)| sig == "0"));
+
+        let (sent, short) = send_through(fake(SignedDuration::from_secs(30), usize::MAX)).await;
+        assert!(matches!(sent, Ok(Sent::Uploaded)));
+        assert_eq!(short.links.load(Ordering::SeqCst), 5);
+        let mut signatures: Vec<String> = short
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, sig)| sig.clone())
+            .collect();
+        signatures.sort();
+        assert_eq!(signatures, ["1", "2", "3", "4"]);
+        let last = short.requests.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last.1.as_deref(), Some("blocklist"));
+
+        let (sent, taken) = send_through(fake(SignedDuration::from_secs(30), 3)).await;
+        assert!(matches!(sent, Err(SendError::Conflict)), "{sent:?}");
+        let requests = taken.requests.lock().unwrap().clone();
+        assert_eq!(
+            requests.last().unwrap().0,
+            "HEAD",
+            "the stored file is compared"
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|(_, comp, _)| comp.as_deref() != Some("blocklist"))
+        );
+    }
 
     fn tree(root: &Path, files: &[&str]) {
         for file in files {

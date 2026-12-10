@@ -15,7 +15,7 @@ use url::Url;
 
 use crate::{CliError, SignedIn, client::ClientError};
 
-const LINK_MARGIN: SignedDuration = SignedDuration::from_mins(1);
+pub(crate) const LINK_MARGIN: SignedDuration = SignedDuration::from_mins(1);
 const DOWNLOADS_IN_FLIGHT: usize = 8;
 
 /// A read link to one store, replaced before it runs out.
