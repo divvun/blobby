@@ -98,7 +98,23 @@ children (
             {
                 id core.api
                 title "Request and response types shared by the server and the CLI"
+                implements {
+                    main (
+                        [spec:blobby:def:api]
+                        [spec:blobby:req:api.endpoints]
+                        [spec:blobby:req:api.names]
+                        [spec:blobby:req:api.redaction]
+                    )
+                }
                 deps (core.names)
+                log (
+                    {
+                        at 2026-12-10T10:00:14.886827Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

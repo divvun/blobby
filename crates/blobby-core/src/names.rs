@@ -136,6 +136,28 @@ impl FromStr for BlobPath {
     }
 }
 
+macro_rules! string_serde {
+    ($name:ident) => {
+        // [spec:blobby:req:api.names]
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&self.0)
+            }
+        }
+
+        // [spec:blobby:req:api.names]
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let value = String::deserialize(deserializer)?;
+                Self::parse(&value).map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+string_serde!(StoreName);
+string_serde!(BlobPath);
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

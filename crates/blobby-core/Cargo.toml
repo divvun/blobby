@@ -7,5 +7,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+jiff = { workspace = true, features = ["serde"] }
+serde.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
