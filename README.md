@@ -12,6 +12,7 @@ handles the audio itself, and tools such as azcopy, rclone, and DVC work with th
 | Crate | Purpose |
 | --- | --- |
 | [`blobby-core`](crates/blobby-core) | Store names, blob paths, manifests, and the API types the server and CLI share |
+| [`blobby-azure`](crates/blobby-azure) | Signed container links and blob calls against Azure Blob Storage |
 
 ## License
 

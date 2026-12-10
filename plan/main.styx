@@ -111,7 +111,26 @@ children (
             {
                 id storage.sas
                 title "Container SAS links: read, create-only upload, and delete"
+                implements {
+                    main (
+                        [spec:blobby:def:storage.account]
+                        [spec:blobby:syn:storage.container-name]
+                        [spec:blobby:req:storage.sas.permissions]
+                        [spec:blobby:req:storage.sas.signature]
+                        [spec:blobby:req:storage.sas.lifetime]
+                        [spec:blobby:req:storage.sas.container-creation]
+                        [spec:blobby:req:storage.account]
+                    )
+                }
                 deps (core.names)
+                log (
+                    {
+                        at 2026-12-10T09:53:43.402522Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {
