@@ -13,6 +13,7 @@ use blobby_core::{
 
 use crate::{
     CliError, SignedIn,
+    report::Report,
     transfer::{ReadLink, Wanted, fetch_all, stored_at},
 };
 
@@ -81,23 +82,27 @@ pub async fn download_manifest(
     signed_in: &SignedIn,
     file: &Path,
     to: &Path,
-    notes: &mut impl Write,
+    report: &mut Report<impl Write>,
 ) -> Result<(), CliError> {
     let text = std::fs::read_to_string(file).map_err(|source| CliError::Local {
         path: file.to_owned(),
         source,
     })?;
     let manifest = Manifest::parse(&text)?;
-    let wanted = manifest
-        .entries()
+    let entries = manifest.entries();
+    report.start(entries.len(), entries.iter().map(|entry| entry.size).sum());
+    let wanted = entries
         .iter()
         .map(|entry| Wanted {
             path: entry.path.clone(),
+            size: entry.size,
             blake3: Some(entry.blake3),
         })
         .collect();
     let link = ReadLink::new(signed_in, manifest.store());
-    fetch_all(&Blobs::default(), &link, wanted, to, notes).await
+    fetch_all(&Blobs::default(), &link, wanted, to, report)
+        .await?
+        .conclude(report, "downloaded")
 }
 
 #[cfg(test)]

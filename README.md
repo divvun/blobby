@@ -32,6 +32,7 @@ The server's GitHub App must have **Enable Device Flow** turned on in its settin
 ## Uploading
 
 ```sh
+blobby upload sme ~/recordings/takes --to 2026 --dry-run
 blobby upload sme ~/recordings/takes --to 2026
 ```
 
@@ -39,6 +40,8 @@ This uploads every file below `takes` as `2026/takes/<path below it>`. Files and
 whose names start with `.`, and symbolic links, are left out. Every path is worked out before
 anything is sent, so a name that cannot be used in a store, or two files that would get the same
 path, stop the upload before it starts. Each file's BLAKE3 hash is recorded with it.
+
+`--dry-run` prints where each file would go and sends nothing.
 
 Nothing stored is ever replaced. A file already stored with the same hash is skipped, so an
 interrupted upload can be run again; one stored with different contents is reported. Only an
@@ -57,6 +60,10 @@ bytes, and its path. `blobby download` puts each file at its path in the store b
 current directory by default. A file is moved into place only once its BLAKE3 hash matches the
 one recorded when it was uploaded. Existing files are never replaced: one that matches is
 skipped, so an interrupted download can be run again, and one that differs is reported.
+
+On a terminal, uploads and downloads show a progress bar with the bytes and files done, the
+speed, and the time left. `--quiet` (`-q`) on `upload`, `download`, and `rm` leaves out
+everything but warnings and failures.
 
 ## Pinning a dataset with a manifest
 

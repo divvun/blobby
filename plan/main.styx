@@ -477,7 +477,23 @@ children (
                 id cli.progress
                 title "Progress bars on a terminal, --quiet, and upload --dry-run"
                 kind @feat
+                implements {
+                    main (
+                        [spec:blobby:req:cli.progress]
+                        [spec:blobby:req:cli.quiet]
+                        [spec:blobby:req:cli.upload.dry-run]
+                        [spec:blobby:req:storage.blobs.progress]
+                    )
+                }
                 deps (cli.upload-renewal cli.download cli.manifest)
+                log (
+                    {
+                        at 2026-12-10T13:09:13.193514Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

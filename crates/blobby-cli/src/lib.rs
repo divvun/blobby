@@ -3,6 +3,7 @@
 pub mod client;
 pub mod device;
 pub mod manifest;
+pub mod report;
 pub mod session;
 pub mod store;
 pub mod transfer;

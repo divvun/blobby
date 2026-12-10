@@ -55,6 +55,9 @@ Every store is an Azure Blob container in one storage account. The server holds 
 > [spec:blobby:req:storage.blobs.upload-renewal]
 > `Blobs::upload_file` MUST take its upload link from an `UploadLink`, asking it for the link before each request it makes, so a caller can replace a link that is running out in the middle of a file. A `Url` is an `UploadLink` that always answers itself. When the `UploadLink` answers an error, the upload MUST stop with that error; `BlobError::Link` carries a failure to get a link.
 
+> [spec:blobby:req:storage.blobs.progress]
+> `Blobs::with_progress(progress)` MUST make `upload_file` call `progress` with the size of each block once storage has accepted it, or with the file's size once storage has accepted a one-request upload, and make `download` call it with the size of each piece of the body as it arrives.
+
 > [spec:blobby:req:storage.blobs.content-type]
 > The content type MUST be `audio/wav` for `.wav`, `audio/flac` for `.flac`, `audio/mpeg` for `.mp3`, `audio/ogg` for `.ogg` and `.opus`, `audio/mp4` for `.m4a`, `text/plain; charset=utf-8` for `.txt`, `application/json` for `.json`, and `application/octet-stream` otherwise, comparing extensions without regard to case.
 

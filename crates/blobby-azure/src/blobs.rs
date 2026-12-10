@@ -1,4 +1,4 @@
-use std::{io, path::Path};
+use std::{io, path::Path, sync::Arc};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use blobby_core::{Blake3Hash, BlobPath};
@@ -203,12 +203,17 @@ fn parse_listing(xml: &str) -> Result<Level, BlobError> {
     Ok(level)
 }
 
+/// Told how many more bytes storage accepted or sent.
+// [spec:blobby:req:storage.blobs.progress]
+pub type Progress = Arc<dyn Fn(u64) + Send + Sync>;
+
 // [spec:blobby:def:storage.blobs]
 #[derive(Clone)]
 pub struct Blobs {
     http: Client,
     block_size: usize,
     page_size: Option<u32>,
+    progress: Option<Progress>,
 }
 
 impl Default for Blobs {
@@ -217,6 +222,7 @@ impl Default for Blobs {
             http: Client::new(),
             block_size: DEFAULT_BLOCK_SIZE,
             page_size: None,
+            progress: None,
         }
     }
 }
@@ -233,6 +239,19 @@ impl Blobs {
     pub fn with_block_size(mut self, block_size: usize) -> Self {
         self.block_size = block_size.max(1);
         self
+    }
+
+    // [spec:blobby:req:storage.blobs.progress]
+    pub fn with_progress(mut self, progress: Progress) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    // [spec:blobby:req:storage.blobs.progress]
+    fn moved(&self, bytes: u64) {
+        if let Some(progress) = &self.progress {
+            progress(bytes);
+        }
     }
 
     /// Smaller listing pages, so tests can cover following `NextMarker`.
@@ -385,7 +404,9 @@ impl Blobs {
                 .body(body)
                 .send()
                 .await?;
-            return Self::created(response, path);
+            Self::created(response, path)?;
+            self.moved(size);
+            return Ok(());
         }
 
         let reads = stream::try_unfold((source, 0_u64), |(mut source, index)| async move {
@@ -410,12 +431,14 @@ impl Blobs {
                 put.query_pairs_mut()
                     .append_pair("comp", "block")
                     .append_pair("blockid", &block_id(index));
+                let length = block.len() as u64;
                 let response = self
                     .request(reqwest::Method::PUT, put)
                     .body(block)
                     .send()
                     .await?;
                 if response.status() == StatusCode::CREATED {
+                    self.moved(length);
                     Ok(())
                 } else {
                     Err(refused(
@@ -463,6 +486,7 @@ impl Blobs {
             hasher.update(&chunk);
             sink.write_all(&chunk).await?;
             size += chunk.len() as u64;
+            self.moved(chunk.len() as u64);
         }
         sink.flush().await?;
         let actual = Blake3Hash::from(*hasher.finalize().as_bytes());

@@ -411,3 +411,51 @@ async fn uploads_ask_for_a_link_before_each_request() {
         "nothing is committed"
     );
 }
+
+// [spec:blobby:req:storage.blobs.progress/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn progress_counts_every_byte_moved() {
+    let store = store().await;
+    let dir = tempfile::tempdir().unwrap();
+    let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = reports.clone();
+    let blobs = Blobs::default()
+        .with_block_size(1024)
+        .with_progress(std::sync::Arc::new(move |bytes| {
+            seen.lock().unwrap().push(bytes)
+        }));
+    let contents: Vec<u8> = (0..5000_u32).map(|i| (i % 239) as u8).collect();
+    let (local, hash) = file(dir.path(), "counted.wav", &contents);
+    let (small, small_hash) = file(dir.path(), "small.wav", b"small");
+
+    blobs
+        .upload_file(
+            &store.upload(&path("counted.wav")),
+            &path("counted.wav"),
+            &local,
+            hash,
+        )
+        .await
+        .unwrap();
+    let mut sent = reports.lock().unwrap().clone();
+    sent.sort();
+    assert_eq!(sent, [904, 1024, 1024, 1024, 1024]);
+    blobs
+        .upload_file(
+            &store.upload(&path("small.wav")),
+            &path("small.wav"),
+            &small,
+            small_hash,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reports.lock().unwrap().last(), Some(&5));
+
+    reports.lock().unwrap().clear();
+    blobs
+        .download(&store.read, &path("counted.wav"), &mut Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(reports.lock().unwrap().iter().sum::<u64>(), 5000);
+}

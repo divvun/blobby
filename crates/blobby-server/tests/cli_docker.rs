@@ -4,6 +4,7 @@ mod support;
 use blobby_azure::Blobs;
 use blobby_cli::{
     CliError, SignedIn, manifest,
+    report::Report,
     session::{SessionStore, StoredSession},
     signed_in,
     store::{self, LinkFormat},
@@ -55,6 +56,14 @@ fn name(store: &str) -> StoreName {
 
 fn path(path: &str) -> BlobPath {
     BlobPath::parse(path).unwrap()
+}
+
+fn report() -> Report<Vec<u8>> {
+    Report::new(Vec::new(), false)
+}
+
+fn said(report: Report<Vec<u8>>) -> String {
+    String::from_utf8(report.into_lines()).unwrap()
 }
 
 fn refused_with(result: Result<(), CliError>, code: ErrorCode) -> bool {
@@ -121,7 +130,7 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
         &member.signed_in,
         &name("sme"),
         &[path("a.wav")],
-        &mut Vec::new(),
+        &mut report(),
     )
     .await;
     assert!(
@@ -132,7 +141,7 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
 
     let admin = github_user();
     let cli = Cli::new(&blobby, "speech-admins", &admin).await;
-    let mut notes = Vec::new();
+    let mut notes = report();
     let stopped = store::rm(
         &cli.signed_in,
         &name("sme"),
@@ -146,16 +155,13 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
     );
     assert!(!blobby.holds(&path("a.wav")).await);
     assert!(blobby.holds(&path("c.wav")).await, "deleting stopped");
-    assert_eq!(
-        String::from_utf8(notes).unwrap(),
-        "Deleted a.wav from sme\n"
-    );
+    assert_eq!(said(notes), "Deleted a.wav from sme\n");
 
     store::rm(
         &cli.signed_in,
         &name("sme"),
         &[path("b.wav"), path("c.wav")],
-        &mut Vec::new(),
+        &mut report(),
     )
     .await
     .unwrap();
@@ -203,10 +209,12 @@ async fn downloads_check_hashes_and_never_replace_files() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path();
 
-    let mut notes = Vec::new();
+    let bar = indicatif::ProgressBar::hidden();
+    let mut notes = report().with_bar(bar.clone());
     download(&cli.signed_in, &sme, &[path("takes")], to, &mut notes)
         .await
         .unwrap();
+    assert_eq!((bar.position(), bar.length()), (16, Some(16)));
     assert_eq!(
         std::fs::read(to.join("takes/one.wav")).unwrap(),
         b"take one"
@@ -216,14 +224,14 @@ async fn downloads_check_hashes_and_never_replace_files() {
         b"take two"
     );
     assert!(!to.join("notes.txt").exists());
-    let notes = String::from_utf8(notes).unwrap();
+    let notes = said(notes);
     assert!(
         notes.ends_with("2 downloaded, 0 already there, 0 failed\n"),
         "{notes}"
     );
     assert!(!notes.contains("sig="), "{notes}");
 
-    let mut notes = Vec::new();
+    let mut notes = report();
     download(
         &cli.signed_in,
         &sme,
@@ -233,14 +241,10 @@ async fn downloads_check_hashes_and_never_replace_files() {
     )
     .await
     .unwrap();
-    assert!(
-        String::from_utf8(notes)
-            .unwrap()
-            .contains("1 already there")
-    );
+    assert!(said(notes).contains("1 already there"));
 
     std::fs::write(to.join("takes/one.wav"), b"edited").unwrap();
-    let conflict = download(&cli.signed_in, &sme, &[path("takes")], to, &mut Vec::new()).await;
+    let conflict = download(&cli.signed_in, &sme, &[path("takes")], to, &mut report()).await;
     assert!(
         matches!(
             conflict,
@@ -258,7 +262,7 @@ async fn downloads_check_hashes_and_never_replace_files() {
         &sme,
         &[path("notes.txt"), path("nothing")],
         to,
-        &mut Vec::new(),
+        &mut report(),
     )
     .await;
     assert!(matches!(&missing, Err(CliError::NothingAt(at)) if at.as_str() == "nothing"));
@@ -268,11 +272,11 @@ async fn downloads_check_hashes_and_never_replace_files() {
     );
 
     let whole = tempfile::tempdir().unwrap();
-    let mut notes = Vec::new();
+    let mut notes = report();
     download(&cli.signed_in, &sme, &[], whole.path(), &mut notes)
         .await
         .unwrap();
-    let notes = String::from_utf8(notes).unwrap();
+    let notes = said(notes);
     assert!(
         notes.contains("old/unhashed.wav has no recorded BLAKE3 hash"),
         "{notes}"
@@ -290,17 +294,13 @@ async fn downloads_check_hashes_and_never_replace_files() {
     blobby
         .put_recording(&path("bad/tampered.wav"), b"tampered", Some(wrong))
         .await;
-    let mut notes = Vec::new();
+    let mut notes = report();
     let tampered = download(&cli.signed_in, &sme, &[path("bad")], to, &mut notes).await;
     assert!(matches!(
         tampered,
         Err(CliError::Incomplete { failed: 1, .. })
     ));
-    assert!(
-        String::from_utf8(notes)
-            .unwrap()
-            .contains("arrived with BLAKE3")
-    );
+    assert!(said(notes).contains("arrived with BLAKE3"));
     assert!(!to.join("bad/tampered.wav").exists());
     assert_eq!(partials_below(to), Vec::<std::path::PathBuf>::new());
     assert!(
@@ -387,11 +387,14 @@ async fn uploads_record_hashes_and_never_replace_files() {
     let sme = name("sme");
     let batch = path("batch");
 
-    let mut notes = Vec::new();
+    let bar = indicatif::ProgressBar::hidden();
+    let mut notes = report().with_bar(bar.clone());
     upload(&cli.signed_in, &sme, &named, Some(&batch), &mut notes)
         .await
         .unwrap();
-    let notes = String::from_utf8(notes).unwrap();
+    assert_eq!(bar.position(), 3 * 1024 * 1024 + 8);
+    assert_eq!(bar.length(), Some(3 * 1024 * 1024 + 8));
+    let notes = said(notes);
     assert!(notes.contains(".DS_Store, which is hidden"), "{notes}");
     assert!(
         notes.ends_with("2 uploaded, 0 already there, 0 failed\n"),
@@ -411,18 +414,14 @@ async fn uploads_record_hashes_and_never_replace_files() {
         )
     );
 
-    let mut notes = Vec::new();
+    let mut notes = report();
     upload(&cli.signed_in, &sme, &named, Some(&batch), &mut notes)
         .await
         .unwrap();
-    assert!(
-        String::from_utf8(notes)
-            .unwrap()
-            .ends_with("0 uploaded, 2 already there, 0 failed\n")
-    );
+    assert!(said(notes).ends_with("0 uploaded, 2 already there, 0 failed\n"));
 
     std::fs::write(takes.join("one.wav"), b"take one, edited").unwrap();
-    let mut notes = Vec::new();
+    let mut notes = report();
     let conflict = upload(&cli.signed_in, &sme, &named, Some(&batch), &mut notes).await;
     assert!(
         matches!(
@@ -434,7 +433,7 @@ async fn uploads_record_hashes_and_never_replace_files() {
         ),
         "{conflict:?}"
     );
-    assert!(String::from_utf8(notes).unwrap().contains("never replaced"));
+    assert!(said(notes).contains("never replaced"));
     let mut fetched = Vec::new();
     blobby_azure::Blobs::default()
         .download(
@@ -449,7 +448,7 @@ async fn uploads_record_hashes_and_never_replace_files() {
         .unwrap();
     assert_eq!(fetched, b"take one");
 
-    let refused = upload(&cli.signed_in, &name("smj"), &named, None, &mut Vec::new()).await;
+    let refused = upload(&cli.signed_in, &name("smj"), &named, None, &mut report()).await;
     assert!(
         matches!(&refused, Err(CliError::Client(error)) if error.code() == Some(ErrorCode::Forbidden)),
         "{refused:?}"
@@ -501,7 +500,7 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
 
     blobby.put(&path("takes/three.wav"), b"take three").await;
     let to = dir.path().join("data");
-    let mut notes = Vec::new();
+    let mut notes = report();
     manifest::download_manifest(&cli.signed_in, &pinned, &to, &mut notes)
         .await
         .unwrap();
@@ -526,7 +525,7 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
     )
     .unwrap();
     let elsewhere = dir.path().join("elsewhere");
-    let mut notes = Vec::new();
+    let mut notes = report();
     let mismatch =
         manifest::download_manifest(&cli.signed_in, &altered, &elsewhere, &mut notes).await;
     assert!(
@@ -539,14 +538,10 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
         ),
         "{mismatch:?}"
     );
-    assert!(
-        String::from_utf8(notes)
-            .unwrap()
-            .contains("arrived with BLAKE3")
-    );
+    assert!(said(notes).contains("arrived with BLAKE3"));
     assert!(elsewhere.join("takes/one.wav").exists());
     assert!(!elsewhere.join("takes/two.wav").exists());
-    let kept = manifest::download_manifest(&cli.signed_in, &altered, &to, &mut Vec::new()).await;
+    let kept = manifest::download_manifest(&cli.signed_in, &altered, &to, &mut report()).await;
     assert!(
         matches!(kept, Err(CliError::Incomplete { failed: 1, .. })),
         "a file the manifest disagrees with is a conflict"
@@ -554,7 +549,7 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
 
     std::fs::write(&altered, "blobby-manifest 1 sme\nnot a line\n").unwrap();
     let malformed =
-        manifest::download_manifest(&cli.signed_in, &altered, &elsewhere, &mut Vec::new()).await;
+        manifest::download_manifest(&cli.signed_in, &altered, &elsewhere, &mut report()).await;
     assert!(matches!(malformed, Err(CliError::Manifest(_))));
 
     blobby.put_recording(&path("old.wav"), b"old", None).await;

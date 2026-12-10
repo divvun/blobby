@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::sync::Mutex;
 use url::Url;
 
-use crate::{CliError, SignedIn, client::ClientError};
+use crate::{CliError, SignedIn, client::ClientError, report::Report};
 
 pub(crate) const LINK_MARGIN: SignedDuration = SignedDuration::from_mins(1);
 const DOWNLOADS_IN_FLIGHT: usize = 8;
@@ -86,10 +86,11 @@ pub fn local_path(to: &Path, path: &BlobPath) -> PathBuf {
         .fold(to.to_owned(), |local, segment| local.join(segment))
 }
 
-/// A file to download, and the hash it must arrive with, when that is known.
+/// A file to download, its size, and the hash it must arrive with, when that is known.
 #[derive(Clone, Debug)]
 pub struct Wanted {
     pub path: BlobPath,
+    pub size: u64,
     pub blake3: Option<Blake3Hash>,
 }
 
@@ -200,54 +201,83 @@ async fn fetch(
     }
 }
 
-/// Downloads each of `wanted` below `to`, a few at a time, saying how each went on `notes`.
+/// How many files a transfer moved, found already in place, and could not move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub moved: usize,
+    pub already: usize,
+    pub failed: usize,
+}
+
+impl Tally {
+    /// Gives the summary, failing when any file failed.
+    // [spec:blobby:req:cli.download]
+    // [spec:blobby:req:cli.upload.send]
+    pub fn conclude(self, report: &mut Report<impl Write>, verb: &str) -> Result<(), CliError> {
+        let Tally {
+            moved,
+            already,
+            failed,
+        } = self;
+        report.finish(format!(
+            "{moved} {verb}, {already} already there, {failed} failed"
+        ))?;
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(CliError::Incomplete {
+                failed,
+                total: moved + already + failed,
+            })
+        }
+    }
+}
+
+/// Downloads each of `wanted` below `to`, a few at a time, saying how each went.
 // [spec:blobby:req:cli.download]
+// [spec:blobby:req:cli.progress]
 pub async fn fetch_all(
     blobs: &Blobs,
     link: &ReadLink<'_>,
     wanted: Vec<Wanted>,
     to: &Path,
-    notes: &mut impl Write,
-) -> Result<(), CliError> {
-    let total = wanted.len();
-    let (mut downloaded, mut skipped, mut failed) = (0, 0, 0);
+    report: &mut Report<impl Write>,
+) -> Result<Tally, CliError> {
+    let blobs = match report.progress() {
+        Some(progress) => blobs.clone().with_progress(progress),
+        None => blobs.clone(),
+    };
+    let blobs = &blobs;
+    let mut tally = Tally::default();
     let mut fetches = stream::iter(wanted)
         .map(|wanted| async move {
             let result = fetch(blobs, link, &wanted, to).await;
-            (wanted.path, result)
+            (wanted, result)
         })
         .buffer_unordered(DOWNLOADS_IN_FLIGHT);
-    while let Some((path, result)) = fetches.next().await {
+    while let Some((wanted, result)) = fetches.next().await {
+        let path = &wanted.path;
         match result {
             Ok(Fetched::Downloaded { size, checked }) => {
-                downloaded += 1;
-                writeln!(notes, "Downloaded {path} ({size} bytes)")?;
+                tally.moved += 1;
+                report.moved(format!("Downloaded {path} ({size} bytes)"))?;
                 if !checked {
-                    writeln!(
-                        notes,
+                    report.warn(format!(
                         "Warning: {path} has no recorded BLAKE3 hash, so it could not be checked"
-                    )?;
+                    ))?;
                 }
             }
             Ok(Fetched::AlreadyThere) => {
-                skipped += 1;
-                writeln!(notes, "Skipped {path}, already downloaded")?;
+                tally.already += 1;
+                report.skipped(format!("Skipped {path}, already downloaded"), wanted.size)?;
             }
             Err(error) => {
-                failed += 1;
-                writeln!(notes, "Could not download {path}: {error}")?;
+                tally.failed += 1;
+                report.failed(format!("Could not download {path}: {error}"))?;
             }
         }
     }
-    writeln!(
-        notes,
-        "{downloaded} downloaded, {skipped} already there, {failed} failed"
-    )?;
-    if failed == 0 {
-        Ok(())
-    } else {
-        Err(CliError::Incomplete { failed, total })
-    }
+    Ok(tally)
 }
 
 // [spec:blobby:req:cli.download]
@@ -256,42 +286,34 @@ pub async fn download(
     store: &StoreName,
     paths: &[BlobPath],
     to: &Path,
-    notes: &mut impl Write,
+    report: &mut Report<impl Write>,
 ) -> Result<(), CliError> {
     let blobs = Blobs::default();
     let link = ReadLink::new(signed_in, store);
     let stored = stored_at(&blobs, &link, paths).await?;
+    let total_bytes = stored.iter().map(|blob| blob.size).sum();
+    report.start(stored.len(), total_bytes);
     let mut wanted = Vec::with_capacity(stored.len());
     let mut unnamable = 0;
     for blob in stored {
         match BlobPath::parse(&blob.name) {
             Ok(path) => wanted.push(Wanted {
                 path,
+                size: blob.size,
                 blake3: blob.blake3,
             }),
             Err(_) => {
                 unnamable += 1;
-                writeln!(
-                    notes,
+                report.failed(format!(
                     "Skipped {:?}, which is not a valid blobby path",
                     blob.name
-                )?;
+                ))?;
             }
         }
     }
-    let total = wanted.len() + unnamable;
-    match fetch_all(&blobs, &link, wanted, to, notes).await {
-        Ok(()) if unnamable == 0 => Ok(()),
-        Ok(()) => Err(CliError::Incomplete {
-            failed: unnamable,
-            total,
-        }),
-        Err(CliError::Incomplete { failed, .. }) => Err(CliError::Incomplete {
-            failed: failed + unnamable,
-            total,
-        }),
-        Err(error) => Err(error),
-    }
+    let mut tally = fetch_all(&blobs, &link, wanted, to, report).await?;
+    tally.failed += unnamable;
+    tally.conclude(report, "downloaded")
 }
 
 #[cfg(test)]

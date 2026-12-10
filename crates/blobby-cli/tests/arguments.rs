@@ -36,3 +36,37 @@ fn manifest_downloads_take_no_store_or_paths() {
         assert!(stderr.contains("Usage:"), "{stderr}");
     }
 }
+
+// [spec:blobby:req:cli.upload.dry-run/test]
+#[test]
+fn dry_runs_need_no_session_or_server() {
+    let config = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    std::fs::write(data.path().join("take.wav"), b"RIFF").unwrap();
+    let local = data.path().join("take.wav");
+    let dry = Command::new(env!("CARGO_BIN_EXE_blobby"))
+        .env("BLOBBY_CONFIG_DIR", config.path())
+        .env("BLOBBY_SERVER", "https://blobby.invalid/")
+        .args(["upload", "sme", "--dry-run", "--to", "2026"])
+        .arg(&local)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&dry.stderr);
+    assert!(dry.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&dry.stdout);
+    assert!(stdout.ends_with(" -> 2026/take.wav\n"), "{stdout}");
+    assert!(stderr.contains("Would upload 1 file, 4 bytes"), "{stderr}");
+
+    let quiet = Command::new(env!("CARGO_BIN_EXE_blobby"))
+        .env("BLOBBY_CONFIG_DIR", config.path())
+        .args(["upload", "sme", "--dry-run", "-q"])
+        .arg(&local)
+        .output()
+        .unwrap();
+    assert!(quiet.status.success());
+    assert!(
+        quiet.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&quiet.stderr)
+    );
+}

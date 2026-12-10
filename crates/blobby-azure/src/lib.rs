@@ -3,5 +3,5 @@
 mod blobs;
 mod sas;
 
-pub use blobs::{BlobError, BlobInfo, Blobs, Download, Level, UploadLink, content_type};
+pub use blobs::{BlobError, BlobInfo, Blobs, Download, Level, Progress, UploadLink, content_type};
 pub use sas::{Access, Account, AzureError, ContainerName, StoreLink};

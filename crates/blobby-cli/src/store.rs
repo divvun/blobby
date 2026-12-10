@@ -8,6 +8,7 @@ use url::Url;
 
 use crate::{
     CliError, SignedIn,
+    report::Report,
     transfer::{ReadLink, stored_at},
 };
 
@@ -67,12 +68,14 @@ pub async fn token(
 
 /// Deletes `paths` from `store` in order, stopping at the first the server refuses.
 // [spec:blobby:req:cli.rm]
+// [spec:blobby:req:cli.quiet]
 pub async fn rm(
     signed_in: &SignedIn,
     store: &StoreName,
     paths: &[BlobPath],
-    notes: &mut impl Write,
+    report: &mut Report<impl Write>,
 ) -> Result<(), CliError> {
+    report.start(paths.len(), 0);
     for path in paths {
         signed_in
             .client
@@ -82,7 +85,7 @@ pub async fn rm(
                 path: path.clone(),
                 source,
             })?;
-        writeln!(notes, "Deleted {path} from {store}")?;
+        report.moved(format!("Deleted {path} from {store}"))?;
     }
     Ok(())
 }

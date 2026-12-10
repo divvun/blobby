@@ -2,6 +2,7 @@ use std::{error::Error as _, io, path::PathBuf, process::ExitCode};
 
 use blobby_cli::{
     CliError, login, logout, manifest,
+    report::Report,
     session::SessionStore,
     signed_in,
     store::{self, LinkFormat},
@@ -52,6 +53,12 @@ enum Command {
         /// The folder in the store to upload into
         #[arg(long)]
         to: Option<BlobPath>,
+        /// Print where each file would go, and upload nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Say only what failed
+        #[arg(long, short)]
+        quiet: bool,
     },
     /// Download files and folders, a whole store, or exactly what a manifest lists, checking
     /// each file's BLAKE3 hash
@@ -66,6 +73,9 @@ enum Command {
         /// The directory to download into
         #[arg(long, default_value = ".")]
         to: PathBuf,
+        /// Say only what failed
+        #[arg(long, short)]
+        quiet: bool,
     },
     /// Write a manifest of files and folders, or a whole store, to pin a dataset
     Manifest {
@@ -81,6 +91,9 @@ enum Command {
         store: StoreName,
         #[arg(required = true)]
         paths: Vec<BlobPath>,
+        /// Say only what failed
+        #[arg(long, short)]
+        quiet: bool,
     },
 }
 
@@ -104,29 +117,47 @@ async fn run(args: Args) -> Result<(), CliError> {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             store::ls(&signed_in, &store, &paths, &mut io::stdout()).await
         }
-        Command::Upload { store, files, to } => {
-            let signed_in = signed_in(&http, &sessions, args.server)?;
-            upload::upload(&signed_in, &store, &files, to.as_ref(), &mut out).await
-        }
-        Command::Download {
-            manifest: Some(file),
+        Command::Upload {
+            files,
             to,
+            dry_run: true,
+            quiet,
             ..
+        } => upload::dry_run(
+            &files,
+            to.as_ref(),
+            &mut io::stdout(),
+            &mut Report::new(io::stderr(), quiet),
+        ),
+        Command::Upload {
+            store,
+            files,
+            to,
+            dry_run: false,
+            quiet,
         } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
-            manifest::download_manifest(&signed_in, &file, &to, &mut out).await
+            let mut report = Report::new(io::stderr(), quiet).with_terminal_bar();
+            upload::upload(&signed_in, &store, &files, to.as_ref(), &mut report).await
         }
         Command::Download {
-            store: Some(store),
+            store,
             paths,
-            manifest: None,
+            manifest: file,
             to,
+            quiet,
         } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
-            transfer::download(&signed_in, &store, &paths, &to, &mut out).await
-        }
-        Command::Download { store: None, .. } => {
-            unreachable!("clap requires a store or a manifest")
+            let mut report = Report::new(io::stderr(), quiet).with_terminal_bar();
+            match (file, store) {
+                (Some(file), _) => {
+                    manifest::download_manifest(&signed_in, &file, &to, &mut report).await
+                }
+                (None, Some(store)) => {
+                    transfer::download(&signed_in, &store, &paths, &to, &mut report).await
+                }
+                (None, None) => unreachable!("clap requires a store or a manifest"),
+            }
         }
         Command::Manifest {
             store,
@@ -143,9 +174,19 @@ async fn run(args: Args) -> Result<(), CliError> {
             )
             .await
         }
-        Command::Rm { store, paths } => {
+        Command::Rm {
+            store,
+            paths,
+            quiet,
+        } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
-            store::rm(&signed_in, &store, &paths, &mut out).await
+            store::rm(
+                &signed_in,
+                &store,
+                &paths,
+                &mut Report::new(io::stderr(), quiet),
+            )
+            .await
         }
     }
 }

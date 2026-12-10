@@ -61,3 +61,14 @@
 
 > [spec:blobby:req:cli.upload.renew]
 > `blobby upload` MUST ask the server for a new upload link for the same path before a request when the link it holds has less than a minute left, so a file whose upload outlasts one link still completes. When the server then answers `Conflict`, the path was taken meanwhile, and the file MUST be treated as `cli.upload.send` treats a path found taken.
+
+## Reporting
+
+> [spec:blobby:req:cli.progress]
+> When standard error is a terminal and `--quiet` is not given, `blobby upload` and `blobby download` MUST show a progress bar there: the bytes moved out of the total, the speed, the time left, and the files finished out of the total. The bar MUST move as storage accepts or sends bytes, MUST count a file found already in place as done, MUST keep below the lines they print, and MUST be removed when they finish or stop. When standard error is not a terminal they MUST print their lines only.
+
+> [spec:blobby:req:cli.quiet]
+> `blobby upload`, `blobby download`, and `blobby rm` MUST accept `--quiet` (`-q`), which leaves out the progress bar, the lines saying a file was moved, skipped, or deleted, and the closing summary, and keeps every warning and failure.
+
+> [spec:blobby:req:cli.upload.dry-run]
+> `blobby upload --dry-run` MUST work out every path as an upload does, refusing what an upload refuses, then print on standard output one line per file, `<local path> -> <blob path>`, and on standard error how many files and bytes it would upload. It MUST NOT contact the server or storage, so it needs no session.

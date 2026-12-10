@@ -20,7 +20,8 @@ use url::Url;
 use crate::{
     CliError, SignedIn,
     client::ClientError,
-    transfer::{LINK_MARGIN, ReadLink, hash_of},
+    report::Report,
+    transfer::{LINK_MARGIN, ReadLink, Tally, hash_of},
 };
 
 const UPLOADS_IN_FLIGHT: usize = 4;
@@ -29,6 +30,7 @@ const UPLOADS_IN_FLIGHT: usize = 4;
 pub struct Planned {
     pub local: PathBuf,
     pub path: BlobPath,
+    pub size: u64,
 }
 
 /// Every file to upload, in path order, and what was passed over below named directories.
@@ -76,7 +78,8 @@ fn walk(
             walk(&local, root, folder, plan, skipped)?;
         } else if kind.is_file() {
             let path = blob_path(root, &local, folder)?;
-            plan.push(Planned { local, path });
+            let size = entry.metadata().map_err(unreadable(&local))?.len();
+            plan.push(Planned { local, path, size });
         } else {
             skipped.push(local);
         }
@@ -95,11 +98,13 @@ pub fn plan(locals: &[PathBuf], folder: Option<&BlobPath>) -> Result<Plan, CliEr
         let root = local
             .parent()
             .ok_or_else(|| CliError::Unnamable(named.clone()))?;
-        if fs::metadata(&local).map_err(unreadable(named))?.is_dir() {
+        let metadata = fs::metadata(&local).map_err(unreadable(named))?;
+        if metadata.is_dir() {
             walk(&local, root, folder, &mut files, &mut skipped)?;
         } else {
             let path = blob_path(root, &local, folder)?;
-            files.push(Planned { local, path });
+            let size = metadata.len();
+            files.push(Planned { local, path, size });
         }
     }
     let mut by_path: BTreeMap<BlobPath, Planned> = BTreeMap::new();
@@ -221,27 +226,61 @@ fn stops_everything(error: &ClientError) -> bool {
     )
 }
 
+fn skipped_line(local: &Path) -> String {
+    format!(
+        "Skipped {}, which is hidden or not a regular file",
+        local.display()
+    )
+}
+
+/// Prints where each file would go, on `out`, and uploads nothing.
+// [spec:blobby:req:cli.upload.dry-run]
+pub fn dry_run(
+    locals: &[PathBuf],
+    folder: Option<&BlobPath>,
+    out: &mut impl Write,
+    report: &mut Report<impl Write>,
+) -> Result<(), CliError> {
+    let Plan { files, skipped } = plan(locals, folder)?;
+    for local in &skipped {
+        report.note(skipped_line(local))?;
+    }
+    for file in &files {
+        writeln!(out, "{} -> {}", file.local.display(), file.path)?;
+    }
+    out.flush()?;
+    let bytes: u64 = files.iter().map(|file| file.size).sum();
+    let count = match files.len() {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    report.finish(format!(
+        "Would upload {count}, {bytes} bytes; nothing was sent"
+    ))?;
+    Ok(())
+}
+
 // [spec:blobby:req:cli.upload.plan]
 // [spec:blobby:req:cli.upload.send]
+// [spec:blobby:req:cli.progress]
 pub async fn upload(
     signed_in: &SignedIn,
     store: &StoreName,
     locals: &[PathBuf],
     folder: Option<&BlobPath>,
-    notes: &mut impl Write,
+    report: &mut Report<impl Write>,
 ) -> Result<(), CliError> {
     let Plan { files, skipped } = plan(locals, folder)?;
     for local in &skipped {
-        writeln!(
-            notes,
-            "Skipped {}, which is hidden or not a regular file",
-            local.display()
-        )?;
+        report.note(skipped_line(local))?;
     }
-    let total = files.len();
-    let blobs = Blobs::default();
+    report.start(files.len(), files.iter().map(|file| file.size).sum());
+    let blobs = match report.progress() {
+        Some(progress) => Blobs::default().with_progress(progress),
+        None => Blobs::default(),
+    };
     let link = ReadLink::new(signed_in, store);
-    let (mut uploaded, mut already, mut failed) = (0, 0, 0);
+    let mut tally = Tally::default();
     let mut sends = stream::iter(files)
         .map(|file| {
             let (blobs, link) = (&blobs, &link);
@@ -252,38 +291,26 @@ pub async fn upload(
         })
         .buffer_unordered(UPLOADS_IN_FLIGHT);
     while let Some((file, result)) = sends.next().await {
+        let (local, path) = (file.local.display(), &file.path);
         match result {
             Ok(Sent::Uploaded) => {
-                uploaded += 1;
-                writeln!(notes, "Uploaded {} as {}", file.local.display(), file.path)?;
+                tally.moved += 1;
+                report.moved(format!("Uploaded {local} as {path}"))?;
             }
             Ok(Sent::AlreadyThere) => {
-                already += 1;
-                writeln!(notes, "Skipped {}, already uploaded", file.path)?;
+                tally.already += 1;
+                report.skipped(format!("Skipped {path}, already uploaded"), file.size)?;
             }
             Err(SendError::Server(error)) if stops_everything(&error) => {
                 return Err(error.into());
             }
             Err(error) => {
-                failed += 1;
-                writeln!(
-                    notes,
-                    "Could not upload {} as {}: {error}",
-                    file.local.display(),
-                    file.path
-                )?;
+                tally.failed += 1;
+                report.failed(format!("Could not upload {local} as {path}: {error}"))?;
             }
         }
     }
-    writeln!(
-        notes,
-        "{uploaded} uploaded, {already} already there, {failed} failed"
-    )?;
-    if failed == 0 {
-        Ok(())
-    } else {
-        Err(CliError::Incomplete { failed, total })
-    }
+    tally.conclude(report, "uploaded")
 }
 
 #[cfg(test)]
@@ -404,6 +431,7 @@ mod tests {
         let file = Planned {
             local,
             path: BlobPath::parse("take.wav").unwrap(),
+            size: 10,
         };
         let sme = StoreName::parse("sme").unwrap();
         let blobs = Blobs::default().with_block_size(4);
@@ -508,6 +536,43 @@ mod tests {
             paths(&plan),
             ["2026/batch/.hidden.wav", "2026/batch/sub/b.wav"]
         );
+    }
+
+    // [spec:blobby:req:cli.upload.dry-run/test]
+    #[test]
+    fn dry_runs_print_the_plan_and_send_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        tree(
+            &root,
+            &["takes/a.wav", "takes/.DS_Store", "takes/sub/b.wav"],
+        );
+        let mut out = Vec::new();
+        let mut report = Report::new(Vec::new(), false);
+        let folder = BlobPath::parse("2026").unwrap();
+        dry_run(&[root.join("takes")], Some(&folder), &mut out, &mut report).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!(
+                "{} -> 2026/takes/a.wav\n{} -> 2026/takes/sub/b.wav\n",
+                root.join("takes/a.wav").display(),
+                root.join("takes/sub/b.wav").display()
+            )
+        );
+        let notes = String::from_utf8(report.into_lines()).unwrap();
+        assert!(notes.contains(".DS_Store, which is hidden"), "{notes}");
+        let bytes = "takes/a.wav".len() + "takes/sub/b.wav".len();
+        assert!(notes.ends_with(&format!(
+            "Would upload 2 files, {bytes} bytes; nothing was sent\n"
+        )));
+
+        let shared = dry_run(
+            &[root.join("takes/a.wav"), root.join("takes/a.wav")],
+            None,
+            &mut Vec::new(),
+            &mut Report::new(Vec::new(), false),
+        );
+        assert!(matches!(shared, Err(CliError::SamePath { .. })));
     }
 
     // [spec:blobby:req:cli.upload.plan/test]

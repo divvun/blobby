@@ -16,6 +16,7 @@ blobby-core.workspace = true
 clap.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
+indicatif.workspace = true
 jiff.workspace = true
 reqwest = { workspace = true, features = ["form", "json"] }
 secrecy.workspace = true
