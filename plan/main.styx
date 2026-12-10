@@ -1,7 +1,202 @@
 name blobby
+
 source {
     url "git@github.com:divvun/blobby.git"
     ref main
 }
 
-children ()
+children (
+    {
+        id infra
+        title "Workspace, CI, and Docker test harness"
+        kind @build
+        children (
+            {
+                id infra.workspace
+                title "Cargo workspace with core, Azure, server, and CLI crates, and nplan checks"
+            }
+
+            {
+                id infra.docker
+                title "Docker test runner with Postgres and Azurite"
+                deps (infra.workspace)
+            }
+
+            {
+                id infra.ci
+                title "GitHub Actions: format, lint, tests, cargo-deny, and the Docker suite"
+                deps (infra.docker)
+            }
+        )
+    }
+
+    {
+        id core
+        title "Shared names, manifests, and API types"
+        kind @feat
+        children (
+            {
+                id core.names
+                title "Store names and blob paths"
+                implements {
+                    main (
+                        [spec:blobby:def:names]
+                        [spec:blobby:syn:names.store]
+                        [spec:blobby:syn:names.blob-path]
+                        [spec:blobby:req:names.local-path]
+                    )
+                }
+                deps (infra.workspace)
+            }
+
+            {
+                id core.manifest
+                title "Manifests of paths, sizes, and blake3 hashes"
+                deps (core.names)
+            }
+
+            {
+                id core.api
+                title "Request and response types shared by the server and the CLI"
+                deps (core.names)
+            }
+        )
+    }
+
+    {
+        id storage
+        title "Azure Blob access through SAS links"
+        kind @feat
+        children (
+            {
+                id storage.sas
+                title "Container SAS links: read, create-only upload, and delete"
+                deps (core.names)
+            }
+
+            {
+                id storage.blobs
+                title "Blob calls through SAS links: list, read, block upload without overwrite, delete"
+                deps (storage.sas infra.docker)
+            }
+        )
+    }
+
+    {
+        id access
+        title "GitHub login and per-language permissions"
+        kind @feat
+        children (
+            {
+                id access.config
+                title "Server configuration: stores, teams, GitHub App, Azure, and Postgres"
+                deps (core.names)
+            }
+
+            {
+                id access.login
+                title "Exchange a verified GitHub token for a blobby session"
+                deps (access.config core.api infra.docker)
+            }
+
+            {
+                id access.teams
+                title "Per-store permissions from live GitHub team membership"
+                deps (access.config)
+            }
+        )
+    }
+
+    {
+        id api
+        title "Server HTTP API"
+        kind @feat
+        children (
+            {
+                id api.links
+                title "Issue store links after a permission check, with an audit record"
+                deps (storage.sas access.login access.teams)
+            }
+
+            {
+                id api.delete
+                title "Admin delete with an audit record"
+                deps (storage.blobs access.login access.teams)
+            }
+        )
+    }
+
+    {
+        id cli
+        title "The blobby command-line client"
+        kind @feat
+        children (
+            {
+                id cli.login
+                title "Device-flow login and a stored session"
+                deps (access.login)
+            }
+
+            {
+                id cli.token
+                title "Print a store link for azcopy, rclone, or DVC"
+                deps (cli.login api.links)
+            }
+
+            {
+                id cli.rm
+                title "Delete files as an admin"
+                deps (cli.login api.delete)
+            }
+
+            {
+                id cli.ls
+                title "List a store's files with sizes and hashes"
+                deps (cli.token storage.blobs)
+            }
+
+            {
+                id cli.upload
+                title "Upload files and directories without overwriting, recording blake3 hashes"
+                deps (cli.token storage.blobs)
+            }
+
+            {
+                id cli.download
+                title "Download files and directories, verifying blake3 hashes"
+                deps (cli.token storage.blobs)
+            }
+
+            {
+                id cli.manifest
+                title "Write a manifest of a store or prefix, and download exactly a manifest"
+                deps (cli.ls cli.download core.manifest)
+            }
+        )
+    }
+
+    {
+        id web
+        title "Web viewer"
+        kind @feat
+        children (
+            {
+                id web.login
+                title "Browser GitHub login with a session cookie"
+                deps (access.login)
+            }
+
+            {
+                id web.browse
+                title "Browse the stores a user may read"
+                deps (web.login api.links storage.blobs)
+            }
+
+            {
+                id web.playback
+                title "Play audio through short-lived read links"
+                deps (web.browse)
+            }
+        )
+    }
+)

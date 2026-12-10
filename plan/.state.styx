@@ -1,3 +1,36 @@
 schema_version 7
 
-onboarding {kind @init, phase 0}
+rule_versions (
+    {id names, version 0}
+    {id names.blob-path, version 0}
+    {id names.local-path, version 0}
+    {id names.store, version 0}
+)
+
+derived_priorities (
+    {id access.config, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
+    {id access.login, priority 3, derived_at 2026-12-10T09:49:23.993996Z}
+    {id access.teams, priority 3, derived_at 2026-12-10T09:49:23.993996Z}
+    {id api.delete, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
+    {id api.links, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.download, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.login, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.ls, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.manifest, priority 7, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.rm, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.token, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
+    {id cli.upload, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
+    {id core.api, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
+    {id core.manifest, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
+    {id core.names, priority 1, derived_at 2026-12-10T09:49:23.993996Z}
+    {id infra.ci, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
+    {id infra.docker, priority 1, derived_at 2026-12-10T09:49:23.993996Z}
+    {id infra.workspace, priority 0, derived_at 2026-12-10T09:49:23.993996Z}
+    {id storage.blobs, priority 3, derived_at 2026-12-10T09:49:23.993996Z}
+    {id storage.sas, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
+    {id web.browse, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
+    {id web.login, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
+    {id web.playback, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
+)
+
+onboarding {kind @init, phase 2}
