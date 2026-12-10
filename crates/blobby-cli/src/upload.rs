@@ -9,7 +9,7 @@ use std::{
 
 use blobby_azure::{BlobError, Blobs, UploadLink};
 use blobby_core::{
-    Blake3Hash, BlobPath, StoreName,
+    BlobPath, StoreName,
     api::{ErrorCode, LinkResponse},
 };
 use futures_util::{StreamExt as _, stream};
@@ -170,22 +170,22 @@ impl UploadLink for UploadLinks<'_> {
     }
 }
 
-/// Whether the file stored at `file.path` is the one that hashes to `hash`.
-// [spec:blobby:req:cli.upload.send]
-async fn compare(
-    blobs: &Blobs,
-    link: &ReadLink<'_>,
-    file: &Planned,
-    hash: Blake3Hash,
-) -> Result<Sent, SendError> {
+/// Whether the file stored at `file.path` is the local file: it is read only when the stored
+/// file has a hash to compare with.
+// [spec:blobby:req:cli.upload.send+1]
+async fn compare(blobs: &Blobs, link: &ReadLink<'_>, file: &Planned) -> Result<Sent, SendError> {
     let stored = blobs.properties(&link.url().await?, &file.path).await?;
-    match stored.and_then(|stored| stored.blake3) {
-        Some(stored) if stored == hash => Ok(Sent::AlreadyThere),
-        _ => Err(SendError::Conflict),
+    let Some(stored) = stored.and_then(|stored| stored.blake3) else {
+        return Err(SendError::Conflict);
+    };
+    if stored == hash_of(&file.local).await? {
+        Ok(Sent::AlreadyThere)
+    } else {
+        Err(SendError::Conflict)
     }
 }
 
-// [spec:blobby:req:cli.upload.send]
+// [spec:blobby:req:cli.upload.send+1]
 async fn send(
     signed_in: &SignedIn,
     store: &StoreName,
@@ -193,11 +193,10 @@ async fn send(
     link: &ReadLink<'_>,
     file: &Planned,
 ) -> Result<Sent, SendError> {
-    let hash = hash_of(&file.local).await?;
     let upload = match signed_in.client.upload_link(store, &file.path).await {
         Ok(upload) => upload,
         Err(error) if error.code() == Some(ErrorCode::Conflict) => {
-            return compare(blobs, link, file, hash).await;
+            return compare(blobs, link, file).await;
         }
         Err(error) => return Err(error.into()),
     };
@@ -207,18 +206,15 @@ async fn send(
         path: &file.path,
         current: Mutex::new(upload),
     };
-    match blobs
-        .upload_file(&links, &file.path, &file.local, hash)
-        .await
-    {
-        Ok(()) => Ok(Sent::Uploaded),
-        Err(BlobError::Exists(_)) => compare(blobs, link, file, hash).await,
+    match blobs.upload_file(&links, &file.path, &file.local).await {
+        Ok(_) => Ok(Sent::Uploaded),
+        Err(BlobError::Exists(_)) => compare(blobs, link, file).await,
         Err(error) => Err(error.into()),
     }
 }
 
 /// Server answers that no other file would escape.
-// [spec:blobby:req:cli.upload.send]
+// [spec:blobby:req:cli.upload.send+1]
 fn stops_everything(error: &ClientError) -> bool {
     matches!(
         error.code(),
@@ -261,8 +257,8 @@ pub fn dry_run(
 }
 
 // [spec:blobby:req:cli.upload.plan]
-// [spec:blobby:req:cli.upload.send]
-// [spec:blobby:req:cli.progress]
+// [spec:blobby:req:cli.upload.send+1]
+// [spec:blobby:req:cli.progress+1]
 pub async fn upload(
     signed_in: &SignedIn,
     store: &StoreName,
@@ -271,10 +267,10 @@ pub async fn upload(
     report: &mut Report<impl Write>,
 ) -> Result<(), CliError> {
     let Plan { files, skipped } = plan(locals, folder)?;
+    report.start(files.len(), files.iter().map(|file| file.size).sum());
     for local in &skipped {
         report.note(skipped_line(local))?;
     }
-    report.start(files.len(), files.iter().map(|file| file.size).sum());
     let blobs = match report.progress() {
         Some(progress) => Blobs::default().with_progress(progress),
         None => Blobs::default(),
@@ -334,6 +330,9 @@ mod tests {
     use super::*;
     use crate::session::{SessionStore, StoredSession};
 
+    /// A blob request's `comp`, its `Content-Length`, and whether its body was chunked.
+    type BodyShape = (Option<String>, Option<String>, bool);
+
     /// A blobby server and a blob store in one: upload links last `lifetime`, the server refuses
     /// them as taken from the `taken_from`th on, and every blob request is recorded.
     struct Fake {
@@ -341,6 +340,7 @@ mod tests {
         taken_from: usize,
         links: AtomicUsize,
         requests: std::sync::Mutex<Vec<(String, Option<String>, String)>>,
+        lengths: std::sync::Mutex<Vec<BodyShape>>,
     }
 
     async fn serve(fake: Fake) -> (Url, Arc<Fake>) {
@@ -398,6 +398,14 @@ mod tests {
                     query.get("comp").cloned(),
                     query["sig"].clone(),
                 ));
+                let headers = request.headers();
+                fake.lengths.lock().unwrap().push((
+                    query.get("comp").cloned(),
+                    headers
+                        .get("content-length")
+                        .map(|length| length.to_str().unwrap().to_owned()),
+                    headers.contains_key("transfer-encoding"),
+                ));
                 match request.method().as_str() {
                     "PUT" => Response::builder().status(StatusCode::CREATED).finish(),
                     _ => Response::builder().status(StatusCode::NOT_FOUND).finish(),
@@ -434,7 +442,9 @@ mod tests {
             size: 10,
         };
         let sme = StoreName::parse("sme").unwrap();
-        let blobs = Blobs::default().with_block_size(4);
+        let blobs = Blobs::default()
+            .with_block_size(4)
+            .with_progress(Arc::new(|_| {}));
         let link = ReadLink::new(&signed_in, &sme);
         let sent = send(&signed_in, &sme, &blobs, &link, &file).await;
         (sent, fake)
@@ -446,6 +456,7 @@ mod tests {
             taken_from,
             links: AtomicUsize::new(0),
             requests: Default::default(),
+            lengths: Default::default(),
         }
     }
 
@@ -458,6 +469,18 @@ mod tests {
         let requests = lasting.requests.lock().unwrap().clone();
         assert_eq!(requests.len(), 4, "three blocks and the commit");
         assert!(requests.iter().all(|(_, _, sig)| sig == "0"));
+        let lengths = lasting.lengths.lock().unwrap().clone();
+        assert!(
+            lengths.iter().all(|(_, _, chunked)| !chunked),
+            "{lengths:?}"
+        );
+        let mut blocks: Vec<&str> = lengths
+            .iter()
+            .filter(|(comp, ..)| comp.as_deref() == Some("block"))
+            .map(|(_, length, _)| length.as_deref().unwrap())
+            .collect();
+        blocks.sort();
+        assert_eq!(blocks, ["2", "4", "4"], "pieces keep each block's length");
 
         let (sent, short) = send_through(fake(SignedDuration::from_secs(30), usize::MAX)).await;
         assert!(matches!(sent, Ok(Sent::Uploaded)));

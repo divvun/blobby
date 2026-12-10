@@ -86,7 +86,7 @@ fn path(text: &str) -> BlobPath {
     BlobPath::parse(text).unwrap()
 }
 
-// [spec:blobby:req:storage.blobs.upload/test]
+// [spec:blobby:req:storage.blobs.upload+1/test]
 // [spec:blobby:req:storage.blobs.download/test]
 // [spec:blobby:req:storage.blobs.addressing/test]
 #[tokio::test]
@@ -97,26 +97,26 @@ async fn uploads_round_trip_and_are_never_overwritten() {
     let blobs = Blobs::default().with_block_size(1024);
 
     let (small, small_hash) = file(dir.path(), "small.wav", b"small take");
-    blobs
+    let sent = blobs
         .upload_file(
             &store.upload(&path("takes/čállin.wav")),
             &path("takes/čállin.wav"),
             &small,
-            small_hash,
         )
         .await
         .unwrap();
+    assert_eq!(sent, small_hash, "one request");
     let large: Vec<u8> = (0..5000_u32).map(|i| (i % 251) as u8).collect();
     let (large_file, large_hash) = file(dir.path(), "large.flac", &large);
-    blobs
+    let sent = blobs
         .upload_file(
             &store.upload(&path("takes/large.flac")),
             &path("takes/large.flac"),
             &large_file,
-            large_hash,
         )
         .await
         .unwrap();
+    assert_eq!(sent, large_hash, "blocks");
 
     let mut received = Vec::new();
     let download = blobs
@@ -136,27 +136,25 @@ async fn uploads_round_trip_and_are_never_overwritten() {
     assert_eq!(properties.size, 10);
     assert_eq!(properties.blake3, Some(small_hash));
 
-    let (other, other_hash) = file(dir.path(), "other.wav", b"different take");
+    let (other, _) = file(dir.path(), "other.wav", b"different take");
     assert!(matches!(
         blobs
             .upload_file(
                 &store.upload(&path("takes/čállin.wav")),
                 &path("takes/čállin.wav"),
-                &other,
-                other_hash
+                &other
             )
             .await,
         Err(BlobError::Exists(_))
     ));
     let bigger: Vec<u8> = vec![7; 3000];
-    let (bigger_file, bigger_hash) = file(dir.path(), "bigger.flac", &bigger);
+    let (bigger_file, _) = file(dir.path(), "bigger.flac", &bigger);
     assert!(matches!(
         blobs
             .upload_file(
                 &store.upload(&path("takes/large.flac")),
                 &path("takes/large.flac"),
-                &bigger_file,
-                bigger_hash
+                &bigger_file
             )
             .await,
         Err(BlobError::Exists(_))
@@ -239,24 +237,23 @@ async fn listings_follow_pages_and_prefixes_and_deletes_remove() {
     let mut names = Vec::new();
     for index in 0..5 {
         let name = format!("speaker-{index}/take.wav");
-        let (local, hash) = file(
+        let (local, _) = file(
             dir.path(),
             &format!("{index}.wav"),
             format!("take {index}").as_bytes(),
         );
         blobs
-            .upload_file(&store.upload(&path(&name)), &path(&name), &local, hash)
+            .upload_file(&store.upload(&path(&name)), &path(&name), &local)
             .await
             .unwrap();
         names.push(name);
     }
-    let (notes, notes_hash) = file(dir.path(), "notes.txt", b"notes");
+    let (notes, _) = file(dir.path(), "notes.txt", b"notes");
     blobs
         .upload_file(
             &store.upload(&path("notes.txt")),
             &path("notes.txt"),
             &notes,
-            notes_hash,
         )
         .await
         .unwrap();
@@ -368,7 +365,7 @@ async fn uploads_ask_for_a_link_before_each_request() {
     let dir = tempfile::tempdir().unwrap();
     let blobs = Blobs::default().with_block_size(1024);
     let contents: Vec<u8> = (0..5000_u32).map(|i| (i % 241) as u8).collect();
-    let (local, hash) = file(dir.path(), "long.wav", &contents);
+    let (local, _) = file(dir.path(), "long.wav", &contents);
 
     let links = FreshLinks {
         store: &store,
@@ -377,7 +374,7 @@ async fn uploads_ask_for_a_link_before_each_request() {
         fail_from: usize::MAX,
     };
     blobs
-        .upload_file(&links, &links.path, &local, hash)
+        .upload_file(&links, &links.path, &local)
         .await
         .unwrap();
     let given = links.given.into_inner().unwrap();
@@ -398,9 +395,7 @@ async fn uploads_ask_for_a_link_before_each_request() {
         given: Default::default(),
         fail_from: 3,
     };
-    let failed = blobs
-        .upload_file(&failing, &failing.path, &local, hash)
-        .await;
+    let failed = blobs.upload_file(&failing, &failing.path, &local).await;
     assert!(matches!(failed, Err(BlobError::Link(_))), "{failed:?}");
     assert!(
         blobs
@@ -412,7 +407,7 @@ async fn uploads_ask_for_a_link_before_each_request() {
     );
 }
 
-// [spec:blobby:req:storage.blobs.progress/test]
+// [spec:blobby:req:storage.blobs.progress+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn progress_counts_every_byte_moved() {
@@ -426,15 +421,14 @@ async fn progress_counts_every_byte_moved() {
             seen.lock().unwrap().push(bytes)
         }));
     let contents: Vec<u8> = (0..5000_u32).map(|i| (i % 239) as u8).collect();
-    let (local, hash) = file(dir.path(), "counted.wav", &contents);
-    let (small, small_hash) = file(dir.path(), "small.wav", b"small");
+    let (local, _) = file(dir.path(), "counted.wav", &contents);
+    let (small, _) = file(dir.path(), "small.wav", b"small");
 
     blobs
         .upload_file(
             &store.upload(&path("counted.wav")),
             &path("counted.wav"),
             &local,
-            hash,
         )
         .await
         .unwrap();
@@ -446,7 +440,6 @@ async fn progress_counts_every_byte_moved() {
             &store.upload(&path("small.wav")),
             &path("small.wav"),
             &small,
-            small_hash,
         )
         .await
         .unwrap();
@@ -458,4 +451,29 @@ async fn progress_counts_every_byte_moved() {
         .await
         .unwrap();
     assert_eq!(reports.lock().unwrap().iter().sum::<u64>(), 5000);
+
+    let large: Vec<u8> = (0..700_000_u32).map(|i| (i % 233) as u8).collect();
+    let (local, _) = file(dir.path(), "large.wav", &large);
+    for (name, block_size) in [("one-request.wav", 1 << 20), ("blocks.wav", 300_000)] {
+        reports.lock().unwrap().clear();
+        let seen = reports.clone();
+        Blobs::default()
+            .with_block_size(block_size)
+            .with_progress(std::sync::Arc::new(move |bytes| {
+                seen.lock().unwrap().push(bytes)
+            }))
+            .upload_file(&store.upload(&path(name)), &path(name), &local)
+            .await
+            .unwrap();
+        let sent = reports.lock().unwrap().clone();
+        assert_eq!(sent.iter().sum::<u64>(), 700_000, "{name}");
+        assert!(sent.len() >= 11, "{name} moved in pieces: {sent:?}");
+        assert!(sent.iter().all(|piece| *piece <= 64 * 1024), "{name}");
+        let mut received = Vec::new();
+        blobs
+            .download(&store.read, &path(name), &mut received)
+            .await
+            .unwrap();
+        assert_eq!(received, large, "{name} arrived whole");
+    }
 }

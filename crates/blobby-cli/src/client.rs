@@ -114,7 +114,7 @@ impl Client {
             .map(drop)
     }
 
-    // [spec:blobby:req:cli.upload.send]
+    // [spec:blobby:req:cli.upload.send+1]
     pub async fn upload_link(
         &self,
         store: &StoreName,

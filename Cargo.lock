@@ -306,9 +306,11 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "blobby-core",
+ "bytes",
  "futures-util",
  "hmac",
  "jiff 1.1.1",
+ "poem",
  "quick-xml",
  "reqwest",
  "secrecy",
@@ -325,6 +327,7 @@ version = "0.1.0"
 dependencies = [
  "blobby-azure",
  "blobby-core",
+ "blobby-test-support",
  "clap",
  "dirs",
  "futures-util",
@@ -362,6 +365,7 @@ dependencies = [
  "blobby-azure",
  "blobby-cli",
  "blobby-core",
+ "blobby-test-support",
  "chrono",
  "dioxus",
  "frosh",
@@ -380,6 +384,24 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "trapezia",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "blobby-test-support"
+version = "0.1.0"
+dependencies = [
+ "blobby-azure",
+ "blobby-core",
+ "blobby-server",
+ "jiff 1.1.1",
+ "pgorm",
+ "poem",
+ "reqwest",
+ "serde_json",
+ "tokio",
  "trapezia",
  "url",
  "uuid",

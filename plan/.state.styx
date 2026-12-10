@@ -19,7 +19,7 @@ rule_versions (
     {id cli.ls, version 0}
     {id cli.manifest.download, version 0}
     {id cli.manifest.write, version 0}
-    {id cli.progress, version 0}
+    {id cli.progress, version 1}
     {id cli.quiet, version 0}
     {id cli.read-link, version 0}
     {id cli.rm, version 0}
@@ -29,7 +29,7 @@ rule_versions (
     {id cli.upload.dry-run, version 0}
     {id cli.upload.plan, version 0}
     {id cli.upload.renew, version 0}
-    {id cli.upload.send, version 0}
+    {id cli.upload.send, version 1}
     {id config, version 0}
     {id config.secrets, version 0}
     {id config.validation, version 0}
@@ -62,8 +62,8 @@ rule_versions (
     {id storage.blobs.download, version 0}
     {id storage.blobs.list, version 0}
     {id storage.blobs.list-level, version 0}
-    {id storage.blobs.progress, version 0}
-    {id storage.blobs.upload, version 0}
+    {id storage.blobs.progress, version 1}
+    {id storage.blobs.upload, version 1}
     {id storage.blobs.upload-renewal, version 0}
     {id storage.container-name, version 0}
     {id storage.sas.blob-read-link, version 0}
@@ -92,6 +92,7 @@ derived_priorities (
     {id cli.ls, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.manifest, priority 7, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.progress, priority 8, derived_at 2026-12-10T13:06:51.469884Z}
+    {id cli.progress-detail, priority 9, derived_at 2026-12-10T13:28:08.207158Z}
     {id cli.rm, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.token, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
     {id cli.upload, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
@@ -261,6 +262,22 @@ impl_evidence (
         {id cli.quiet, version 0}
         {id cli.upload.dry-run, version 0}
         {id storage.blobs.progress, version 0}
+    )}
+    {id cli.progress-detail, covered_rules (
+        cli.progress
+        cli.upload.send
+        storage.blobs.progress
+        storage.blobs.upload
+    ), covered_claims (
+        {impl_name main, rule cli.progress}
+        {impl_name main, rule cli.upload.send}
+        {impl_name main, rule storage.blobs.progress}
+        {impl_name main, rule storage.blobs.upload}
+    ), rule_versions_seen (
+        {id cli.progress, version 1}
+        {id cli.upload.send, version 1}
+        {id storage.blobs.progress, version 1}
+        {id storage.blobs.upload, version 1}
     )}
     {id cli.rm, covered_rules (
         cli.rm

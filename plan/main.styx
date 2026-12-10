@@ -190,7 +190,6 @@ children (
                         [spec:blobby:def:storage.blobs]
                         [spec:blobby:req:storage.blobs.addressing]
                         [spec:blobby:req:storage.blobs.list]
-                        [spec:blobby:req:storage.blobs.upload]
                         [spec:blobby:req:storage.blobs.content-type]
                         [spec:blobby:req:storage.blobs.download]
                         [spec:blobby:req:storage.blobs.delete]
@@ -408,7 +407,7 @@ children (
                 id cli.upload
                 title "Upload files and directories without overwriting, recording blake3 hashes"
                 implements {
-                    main ([spec:blobby:req:cli.upload.plan] [spec:blobby:req:cli.upload.send])
+                    main ([spec:blobby:req:cli.upload.plan])
                 }
                 deps (cli.token storage.blobs)
                 log (
@@ -478,17 +477,35 @@ children (
                 title "Progress bars on a terminal, --quiet, and upload --dry-run"
                 kind @feat
                 implements {
-                    main (
-                        [spec:blobby:req:cli.progress]
-                        [spec:blobby:req:cli.quiet]
-                        [spec:blobby:req:cli.upload.dry-run]
-                        [spec:blobby:req:storage.blobs.progress]
-                    )
+                    main ([spec:blobby:req:cli.quiet] [spec:blobby:req:cli.upload.dry-run])
                 }
                 deps (cli.upload-renewal cli.download cli.manifest)
                 log (
                     {
                         at 2026-12-10T13:09:13.193514Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
+
+            {
+                id cli.progress-detail
+                title "Hash and count upload bytes as they are sent, and draw no bar before the totals are known"
+                kind @fix
+                implements {
+                    main (
+                        [spec:blobby:req:cli.progress]
+                        [spec:blobby:req:storage.blobs.progress]
+                        [spec:blobby:req:storage.blobs.upload]
+                        [spec:blobby:req:cli.upload.send]
+                    )
+                }
+                deps (cli.progress)
+                log (
+                    {
+                        at 2026-12-10T13:20:49.797905Z
                         author "brendan@necessary.nu"
                         kind @status
                         text "Todo → Doing (nplan start)"

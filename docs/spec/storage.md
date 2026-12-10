@@ -49,14 +49,14 @@ Every store is an Azure Blob container in one storage account. The server holds 
 > [spec:blobby:req:storage.blobs.list-level]
 > `Blobs::list_level(link, prefix, marker)` MUST list one page of what lies directly below `prefix`, asking with `delimiter=/` and `include=metadata`, starting at `marker` when there is one. It MUST return the page's blobs as `list` does, the deeper prefixes, each ending in `/`, and the page's `NextMarker`, if there is one.
 
-> [spec:blobby:req:storage.blobs.upload]
-> `Blobs::upload_file(upload_link, path, file, blake3)` MUST send a file of at most one block, 8 MiB by default, in one Put Blob request, and a larger file as blocks of that size, with at most 4 in flight, whose IDs all have the same length, committed with one Put Block List request. Each request that creates the blob MUST carry `If-None-Match: *`, the hash as `x-ms-meta-blake3`, and a content type chosen from the path's extension. When a blob already has that path, the upload MUST fail with `BlobError::Exists` and leave the blob as it was. A file needing more than 50,000 blocks MUST fail with `BlobError::TooLarge` before anything is sent.
+> [spec:blobby:req:storage.blobs.upload+1]
+> `Blobs::upload_file(upload_link, path, file)` MUST read the file once, sending a file of at most one block, 8 MiB by default, in one Put Blob request, and a larger file as blocks of that size, with at most 4 in flight, whose IDs all have the same length, committed with one Put Block List request. It MUST compute the BLAKE3 hash of the bytes it sends and answer it, so the hash it records is always that of what was stored. The request that creates the blob MUST carry `If-None-Match: *`, that hash as `x-ms-meta-blake3`, and a content type chosen from the path's extension. When a blob already has that path, the upload MUST fail with `BlobError::Exists` and leave the blob as it was. A file needing more than 50,000 blocks MUST fail with `BlobError::TooLarge` before anything is sent.
 
 > [spec:blobby:req:storage.blobs.upload-renewal]
 > `Blobs::upload_file` MUST take its upload link from an `UploadLink`, asking it for the link before each request it makes, so a caller can replace a link that is running out in the middle of a file. A `Url` is an `UploadLink` that always answers itself. When the `UploadLink` answers an error, the upload MUST stop with that error; `BlobError::Link` carries a failure to get a link.
 
-> [spec:blobby:req:storage.blobs.progress]
-> `Blobs::with_progress(progress)` MUST make `upload_file` call `progress` with the size of each block once storage has accepted it, or with the file's size once storage has accepted a one-request upload, and make `download` call it with the size of each piece of the body as it arrives.
+> [spec:blobby:req:storage.blobs.progress+1]
+> `Blobs::with_progress(progress)` MUST make `upload_file` call `progress` with the size of each piece of a request body, at most 64 KiB, as it is sent, and make `download` call it with the size of each piece of the body as it arrives, so progress moves steadily however large a block or file is. A body sent in pieces MUST still carry its `Content-Length`.
 
 > [spec:blobby:req:storage.blobs.content-type]
 > The content type MUST be `audio/wav` for `.wav`, `audio/flac` for `.flac`, `audio/mpeg` for `.mp3`, `audio/ogg` for `.ogg` and `.opus`, `audio/mp4` for `.m4a`, `text/plain; charset=utf-8` for `.txt`, `application/json` for `.json`, and `application/octet-stream` otherwise, comparing extensions without regard to case.

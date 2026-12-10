@@ -212,7 +212,7 @@ pub struct Tally {
 impl Tally {
     /// Gives the summary, failing when any file failed.
     // [spec:blobby:req:cli.download]
-    // [spec:blobby:req:cli.upload.send]
+    // [spec:blobby:req:cli.upload.send+1]
     pub fn conclude(self, report: &mut Report<impl Write>, verb: &str) -> Result<(), CliError> {
         let Tally {
             moved,
@@ -235,7 +235,7 @@ impl Tally {
 
 /// Downloads each of `wanted` below `to`, a few at a time, saying how each went.
 // [spec:blobby:req:cli.download]
-// [spec:blobby:req:cli.progress]
+// [spec:blobby:req:cli.progress+1]
 pub async fn fetch_all(
     blobs: &Blobs,
     link: &ReadLink<'_>,

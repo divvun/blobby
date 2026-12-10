@@ -28,4 +28,5 @@ tokio = { workspace = true, features = ["sync", "time"] }
 url.workspace = true
 
 [dev-dependencies]
+blobby-test-support.workspace = true
 poem.workspace = true

@@ -1,6 +1,5 @@
 //! Stand-ins for GitHub, and connections to the PostgreSQL and Azurite that
-//! `scripts/test_docker.sh` starts.
-#![allow(dead_code)]
+//! `scripts/test_docker.sh` starts, shared by the server's and the CLI's integration tests.
 
 pub mod server;
 
@@ -156,4 +155,101 @@ pub fn container(prefix: &str) -> ContainerName {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ))
     .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    fn binding(text: &str) -> LoginBinding {
+        LoginBinding::new(text.as_bytes()).unwrap()
+    }
+
+    fn state_of(authorize: &Url) -> String {
+        authorize
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .unwrap()
+            .1
+            .into_owned()
+    }
+
+    #[tokio::test]
+    async fn the_verifier_vouches_only_for_issued_tokens() {
+        let verifier = FakeVerifier::default();
+        let user = github_user();
+        verifier.issue("token", &user);
+        assert_eq!(verifier.verify("token").await.unwrap(), user);
+        assert!(matches!(
+            verifier.verify("forged").await,
+            Err(LoginError::InvalidToken)
+        ));
+        assert!(matches!(
+            verifier.verify("github-is-down").await,
+            Err(LoginError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn browser_logins_finish_once_for_their_binding() {
+        let verifier = FakeVerifier::default();
+        let user = github_user();
+        verifier.issue("code", &user);
+        let mine = binding("a binding of at least sixteen bytes");
+        let authorize = verifier
+            .start(&mine, Some("/stores/sme".to_owned()))
+            .await
+            .unwrap();
+        assert!(authorize.as_str().starts_with("https://github.test/"));
+        let state = state_of(&authorize);
+
+        let theirs = binding("another browser's binding value");
+        assert!(matches!(
+            verifier.finish(&state, "code", &theirs).await,
+            Err(LoginError::InvalidToken)
+        ));
+        let (signed_in, context) = verifier.finish(&state, "code", &mine).await.unwrap();
+        assert_eq!(signed_in, user);
+        assert_eq!(context.as_deref(), Some("/stores/sme"));
+        assert!(matches!(
+            verifier.finish(&state, "code", &mine).await,
+            Err(LoginError::InvalidToken)
+        ));
+
+        let state = state_of(&verifier.start(&mine, None).await.unwrap());
+        assert!(matches!(
+            verifier.finish(&state, "never-issued", &mine).await,
+            Err(LoginError::InvalidToken)
+        ));
+    }
+
+    #[tokio::test]
+    async fn teams_hold_only_who_joined_them() {
+        let teams = FakeTeams::default();
+        teams.join("speech-sme", "octocat");
+        for (team, login, member) in [
+            ("speech-sme", "octocat", true),
+            ("speech-smj", "octocat", false),
+            ("speech-sme", "hubot", false),
+        ] {
+            let found = teams.is_active_member("giellalt", team, login).await;
+            assert_eq!(found.unwrap(), member, "{team} {login}");
+        }
+    }
+
+    #[test]
+    fn generated_names_never_repeat() {
+        let users: Vec<GitHubUser> = (0..100).map(|_| github_user()).collect();
+        let logins: HashSet<&str> = users.iter().map(|user| user.login.as_str()).collect();
+        let ids: HashSet<i64> = users.iter().map(|user| user.id.get()).collect();
+        assert_eq!((logins.len(), ids.len()), (100, 100));
+        assert!(users.iter().all(|user| user.login.starts_with("user-")));
+
+        let containers: HashSet<String> = (0..100)
+            .map(|_| container("names").as_str().to_owned())
+            .collect();
+        assert_eq!(containers.len(), 100);
+    }
 }

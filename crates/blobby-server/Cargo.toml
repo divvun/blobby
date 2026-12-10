@@ -31,7 +31,8 @@ url.workspace = true
 
 [dev-dependencies]
 blobby-cli.workspace = true
+blobby-test-support.workspace = true
 indicatif.workspace = true
 poem = { workspace = true, features = ["test"] }
 tempfile.workspace = true
-uuid = { version = "1.29.0", features = ["v4"] }
+uuid.workspace = true

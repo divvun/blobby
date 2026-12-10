@@ -1,5 +1,5 @@
 //! The blobby CLI against the whole server, over PostgreSQL and Azurite.
-mod support;
+use blobby_test_support as support;
 
 use blobby_azure::Blobs;
 use blobby_cli::{
@@ -369,7 +369,7 @@ async fn ls_lists_hashes_sizes_and_paths_in_order() {
     assert!(out.is_empty());
 }
 
-// [spec:blobby:req:cli.upload.send/test]
+// [spec:blobby:req:cli.upload.send+1/test]
 // [spec:blobby:req:cli.upload.plan/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]

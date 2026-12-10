@@ -48,8 +48,8 @@
 > [spec:blobby:req:cli.upload.plan]
 > `blobby upload <store> <local>... [--to <folder>]` MUST upload each named file, and every file below each named directory, to the path `<folder>/<name>/<path below it>`, without `<folder>/` when `--to` is not given: `<name>` is the last component of the local path, once it is made absolute and its links are followed, and the rest is built as `BlobPath::from_local` builds it. Below a named directory it MUST skip files and directories whose names start with `.`, symbolic links, and everything else that is not a regular file or directory, naming each one it skips. It MUST work out every path before uploading anything, and MUST fail without uploading anything when a named path cannot be read, when a path is not a valid `BlobPath`, or when two files would get the same path.
 
-> [spec:blobby:req:cli.upload.send]
-> For each file `blobby upload` MUST compute its BLAKE3 hash, ask for an upload link at `POST api/v1/stores/<store>/uploads`, and upload through it with `Blobs::upload_file`, recording the hash. When the server answers `Conflict`, or the upload finds the path taken, the file MUST be skipped as already uploaded when the stored file's `blake3` equals its hash, and reported as a conflict otherwise; nothing stored is ever replaced. It MUST stop when the server answers `Unauthorized`, `Forbidden`, or `NotFound`, which no other file would escape. It MUST say on standard error what it uploaded, skipped, and could not upload, and fail when any file could not be uploaded.
+> [spec:blobby:req:cli.upload.send+1]
+> For each file `blobby upload` MUST ask for an upload link at `POST api/v1/stores/<store>/uploads` and upload through it with `Blobs::upload_file`, which records the hash of what it sends. When the server answers `Conflict`, or the upload finds the path taken, the file MUST be skipped as already uploaded when the stored file's `blake3` equals the hash of the local file, and reported as a conflict otherwise; nothing stored is ever replaced. It MUST stop when the server answers `Unauthorized`, `Forbidden`, or `NotFound`, which no other file would escape. It MUST say on standard error what it uploaded, skipped, and could not upload, and fail when any file could not be uploaded.
 
 ## Manifests
 
@@ -64,8 +64,8 @@
 
 ## Reporting
 
-> [spec:blobby:req:cli.progress]
-> When standard error is a terminal and `--quiet` is not given, `blobby upload` and `blobby download` MUST show a progress bar there: the bytes moved out of the total, the speed, the time left, and the files finished out of the total. The bar MUST move as storage accepts or sends bytes, MUST count a file found already in place as done, MUST keep below the lines they print, and MUST be removed when they finish or stop. When standard error is not a terminal they MUST print their lines only.
+> [spec:blobby:req:cli.progress+1]
+> When standard error is a terminal and `--quiet` is not given, `blobby upload` and `blobby download` MUST show a progress bar there: the bytes moved out of the total, the speed, the time left, and the files finished out of the total. The bar MUST NOT be drawn before those totals are known. It MUST move as bytes are sent or arrive, MUST count a file found already in place as done, MUST keep below the lines they print, and MUST be removed when they finish or stop. When standard error is not a terminal they MUST print their lines only.
 
 > [spec:blobby:req:cli.quiet]
 > `blobby upload`, `blobby download`, and `blobby rm` MUST accept `--quiet` (`-q`), which leaves out the progress bar, the lines saying a file was moved, skipped, or deleted, and the closing summary, and keeps every warning and failure.

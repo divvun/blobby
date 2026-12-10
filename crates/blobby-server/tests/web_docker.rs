@@ -1,4 +1,4 @@
-mod support;
+use blobby_test_support as support;
 
 use std::{collections::HashMap, sync::Mutex};
 

@@ -1,4 +1,4 @@
-mod support;
+use blobby_test_support as support;
 
 use blobby_azure::{Access, Blobs};
 use blobby_core::{Blake3Hash, BlobPath, StoreName, api::Endpoints};
@@ -222,15 +222,11 @@ async fn upload_links_are_refused_for_taken_paths() {
     let file = dir.path().join("one.wav");
     std::fs::write(&file, b"RIFF one take").unwrap();
     let path = BlobPath::parse("takes/one.wav").unwrap();
-    Blobs::default()
-        .upload_file(
-            &url,
-            &path,
-            &file,
-            Blake3Hash::of_reader(&b"RIFF one take"[..]).unwrap(),
-        )
+    let sent = Blobs::default()
+        .upload_file(&url, &path, &file)
         .await
         .unwrap();
+    assert_eq!(sent, Blake3Hash::of_reader(&b"RIFF one take"[..]).unwrap());
 
     let (status, body) = api
         .call(

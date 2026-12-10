@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use trapezia::github::GitHubUser;
 use url::Url;
 
-use super::{FakeTeams, FakeVerifier};
+use crate::{FakeTeams, FakeVerifier};
 
 pub const PUBLIC_URL: &str = "https://blobby.test/";
 
@@ -53,12 +53,12 @@ pub fn store(name: &str, container: &ContainerName) -> StoreConfig {
 
 /// A server writing its audit rows through `audit`.
 pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
-    let pool = super::pool();
-    let account = super::azurite(super::AZURITE_KEY);
-    let sme = super::container("api-sme");
+    let pool = crate::pool();
+    let account = crate::azurite(crate::AZURITE_KEY);
+    let sme = crate::container("api-sme");
     let stores = vec![
         store("sme", &sme),
-        store("smj", &super::container("api-smj")),
+        store("smj", &crate::container("api-smj")),
     ];
     startup::ensure_containers(&account, &stores).await.unwrap();
     let verifier = FakeVerifier::default();
@@ -96,13 +96,13 @@ pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
         verifier,
         teams,
         pool,
-        account: super::azurite(super::AZURITE_KEY),
+        account: crate::azurite(crate::AZURITE_KEY),
         sme,
     }
 }
 
 pub async fn blobby() -> Blobby {
-    blobby_auditing_to(super::pool()).await
+    blobby_auditing_to(crate::pool()).await
 }
 
 impl Blobby {
@@ -184,25 +184,16 @@ impl Blobby {
             .account
             .upload_link(&self.sme, path, Timestamp::now() + LINK_LIFETIME)
             .unwrap();
-        let Some(recorded) = recorded else {
-            let response = reqwest::Client::new()
-                .put(link.url().clone())
-                .header("x-ms-version", "2021-08-06")
-                .header("x-ms-blob-type", "BlockBlob")
-                .body(contents.to_vec())
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::CREATED);
-            return;
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("blob");
-        std::fs::write(&file, contents).unwrap();
-        Blobs::default()
-            .upload_file(link.url(), path, &file, recorded)
-            .await
-            .unwrap();
+        let mut request = reqwest::Client::new()
+            .put(link.url().clone())
+            .header("x-ms-version", "2021-08-06")
+            .header("x-ms-blob-type", "BlockBlob")
+            .header("If-None-Match", "*");
+        if let Some(recorded) = recorded {
+            request = request.header("x-ms-meta-blake3", recorded.to_string());
+        }
+        let response = request.body(contents.to_vec()).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
     }
 
     pub async fn holds(&self, path: &BlobPath) -> bool {

@@ -2,9 +2,10 @@ use std::{io, path::Path, sync::Arc};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use blobby_core::{Blake3Hash, BlobPath};
+use bytes::Bytes;
 use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event};
-use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use reqwest::{Body, Client, RequestBuilder, Response, StatusCode};
 use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use url::Url;
 
@@ -13,6 +14,7 @@ const DEFAULT_BLOCK_SIZE: usize = 8 * 1024 * 1024;
 const MAX_BLOCKS: u64 = 50_000;
 const BLOCKS_IN_FLIGHT: usize = 4;
 const HASH_HEADER: &str = "x-ms-meta-blake3";
+const PROGRESS_PIECE: usize = 64 * 1024;
 
 // [spec:blobby:def:storage.blobs]
 #[derive(Debug, thiserror::Error)]
@@ -118,12 +120,12 @@ pub fn content_type(path: &BlobPath) -> &'static str {
     }
 }
 
-// [spec:blobby:req:storage.blobs.upload]
+// [spec:blobby:req:storage.blobs.upload+1]
 fn block_id(index: u64) -> String {
     STANDARD.encode(format!("{index:08}"))
 }
 
-// [spec:blobby:req:storage.blobs.upload]
+// [spec:blobby:req:storage.blobs.upload+1]
 fn block_list(blocks: u64) -> String {
     let mut body = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><BlockList>");
     for index in 0..blocks {
@@ -204,7 +206,7 @@ fn parse_listing(xml: &str) -> Result<Level, BlobError> {
 }
 
 /// Told how many more bytes storage accepted or sent.
-// [spec:blobby:req:storage.blobs.progress]
+// [spec:blobby:req:storage.blobs.progress+1]
 pub type Progress = Arc<dyn Fn(u64) + Send + Sync>;
 
 // [spec:blobby:def:storage.blobs]
@@ -241,17 +243,35 @@ impl Blobs {
         self
     }
 
-    // [spec:blobby:req:storage.blobs.progress]
+    // [spec:blobby:req:storage.blobs.progress+1]
     pub fn with_progress(mut self, progress: Progress) -> Self {
         self.progress = Some(progress);
         self
     }
 
-    // [spec:blobby:req:storage.blobs.progress]
+    // [spec:blobby:req:storage.blobs.progress+1]
     fn moved(&self, bytes: u64) {
         if let Some(progress) = &self.progress {
             progress(bytes);
         }
+    }
+
+    /// `request` sending `body`, counted piece by piece as it goes out when progress is wanted.
+    // [spec:blobby:req:storage.blobs.progress+1]
+    fn with_body(&self, request: RequestBuilder, body: Vec<u8>) -> RequestBuilder {
+        let Some(progress) = self.progress.clone() else {
+            return request.body(body);
+        };
+        let length = body.len();
+        let body = Bytes::from(body);
+        let pieces = (0..length).step_by(PROGRESS_PIECE).map(move |start| {
+            let piece = body.slice(start..length.min(start + PROGRESS_PIECE));
+            progress(piece.len() as u64);
+            Ok::<_, io::Error>(piece)
+        });
+        request
+            .header(reqwest::header::CONTENT_LENGTH, length)
+            .body(Body::wrap_stream(stream::iter(pieces)))
     }
 
     /// Smaller listing pages, so tests can cover following `NextMarker`.
@@ -358,7 +378,7 @@ impl Blobs {
         }
     }
 
-    // [spec:blobby:req:storage.blobs.upload]
+    // [spec:blobby:req:storage.blobs.upload+1]
     fn creating(&self, url: Url, path: &BlobPath, blake3: Blake3Hash) -> RequestBuilder {
         self.request(reqwest::Method::PUT, url)
             .header("If-None-Match", "*")
@@ -366,7 +386,7 @@ impl Blobs {
             .header("x-ms-blob-content-type", content_type(path))
     }
 
-    // [spec:blobby:req:storage.blobs.upload]
+    // [spec:blobby:req:storage.blobs.upload+1]
     fn created(response: Response, path: &BlobPath) -> Result<(), BlobError> {
         match response.status() {
             StatusCode::CREATED => Ok(()),
@@ -377,16 +397,16 @@ impl Blobs {
         }
     }
 
-    /// Uploads `file` through the links `upload_link` gives, which name the one blob at `path`.
-    // [spec:blobby:req:storage.blobs.upload]
+    /// Uploads `file` through the links `upload_link` gives, which name the one blob at `path`,
+    /// reading it once, and answers the BLAKE3 hash of what it sent, which it records.
+    // [spec:blobby:req:storage.blobs.upload+1]
     // [spec:blobby:req:storage.blobs.upload-renewal]
     pub async fn upload_file(
         &self,
         upload_link: &impl UploadLink,
         path: &BlobPath,
         file: &Path,
-        blake3: Blake3Hash,
-    ) -> Result<(), BlobError> {
+    ) -> Result<Blake3Hash, BlobError> {
         let size = tokio::fs::metadata(file).await?.len();
         let block_size = self.block_size as u64;
         let blocks = size.div_ceil(block_size).max(1);
@@ -398,17 +418,17 @@ impl Blobs {
         if blocks == 1 {
             let mut body = Vec::with_capacity(size as usize);
             source.read_to_end(&mut body).await?;
-            let response = self
+            let blake3 = Blake3Hash::from(*blake3::hash(&body).as_bytes());
+            let request = self
                 .creating(upload_link.url().await?, path, blake3)
-                .header("x-ms-blob-type", "BlockBlob")
-                .body(body)
-                .send()
-                .await?;
+                .header("x-ms-blob-type", "BlockBlob");
+            let response = self.with_body(request, body).send().await?;
             Self::created(response, path)?;
-            self.moved(size);
-            return Ok(());
+            return Ok(blake3);
         }
 
+        let hasher = std::sync::Mutex::new(blake3::Hasher::new());
+        let hashing = &hasher;
         let reads = stream::try_unfold((source, 0_u64), |(mut source, index)| async move {
             if index == blocks {
                 return Ok(None);
@@ -423,6 +443,7 @@ impl Blobs {
                 filled += read;
             }
             block.truncate(filled);
+            hashing.lock().expect("hashing never panics").update(&block);
             Ok::<_, BlobError>(Some(((index, block), (source, index + 1))))
         });
         reads
@@ -431,14 +452,9 @@ impl Blobs {
                 put.query_pairs_mut()
                     .append_pair("comp", "block")
                     .append_pair("blockid", &block_id(index));
-                let length = block.len() as u64;
-                let response = self
-                    .request(reqwest::Method::PUT, put)
-                    .body(block)
-                    .send()
-                    .await?;
+                let request = self.request(reqwest::Method::PUT, put);
+                let response = self.with_body(request, block).send().await?;
                 if response.status() == StatusCode::CREATED {
-                    self.moved(length);
                     Ok(())
                 } else {
                     Err(refused(
@@ -451,6 +467,8 @@ impl Blobs {
             .try_collect::<()>()
             .await?;
 
+        let hasher = hasher.into_inner().expect("hashing never panics");
+        let blake3 = Blake3Hash::from(*hasher.finalize().as_bytes());
         let mut commit = upload_link.url().await?;
         commit.query_pairs_mut().append_pair("comp", "blocklist");
         let response = self
@@ -458,7 +476,8 @@ impl Blobs {
             .body(block_list(blocks))
             .send()
             .await?;
-        Self::created(response, path)
+        Self::created(response, path)?;
+        Ok(blake3)
     }
 
     // [spec:blobby:req:storage.blobs.download]
@@ -568,7 +587,7 @@ mod tests {
         }
     }
 
-    // [spec:blobby:req:storage.blobs.upload/test]
+    // [spec:blobby:req:storage.blobs.upload+1/test]
     #[test]
     fn block_ids_share_length_and_commit_in_order() {
         let ids: Vec<String> = [0, 7, 49_999].into_iter().map(block_id).collect();

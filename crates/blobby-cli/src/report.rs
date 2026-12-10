@@ -9,12 +9,12 @@ use std::{
 };
 
 use blobby_azure::Progress;
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 const BAR_TEMPLATE: &str =
     "{spinner} {msg} [{bar:30}] {bytes}/{total_bytes} {binary_bytes_per_sec}, {eta} left";
 
-// [spec:blobby:req:cli.progress]
+// [spec:blobby:req:cli.progress+1]
 fn styled_bar() -> ProgressBar {
     let style = ProgressStyle::with_template(BAR_TEMPLATE)
         .expect("a valid template")
@@ -26,6 +26,7 @@ pub struct Report<W> {
     lines: W,
     quiet: bool,
     bar: Option<ProgressBar>,
+    shown_from_start: Option<ProgressDrawTarget>,
     files: usize,
     finished: usize,
 }
@@ -37,23 +38,27 @@ impl<W: Write> Report<W> {
             lines,
             quiet,
             bar: None,
+            shown_from_start: None,
             files: 0,
             finished: 0,
         }
     }
 
     /// Adds a progress bar on standard error, when it is a terminal and the report is not quiet.
-    // [spec:blobby:req:cli.progress]
+    // [spec:blobby:req:cli.progress+1]
     pub fn with_terminal_bar(self) -> Self {
-        if io::stderr().is_terminal() {
-            self.with_bar(styled_bar())
-        } else {
-            self
+        if !io::stderr().is_terminal() {
+            return self;
         }
+        let bar = styled_bar();
+        bar.set_draw_target(ProgressDrawTarget::hidden());
+        let mut report = self.with_bar(bar);
+        report.shown_from_start = Some(ProgressDrawTarget::stderr());
+        report
     }
 
     /// Draws `bar`, unless the report is quiet.
-    // [spec:blobby:req:cli.progress]
+    // [spec:blobby:req:cli.progress+1]
     pub fn with_bar(mut self, bar: ProgressBar) -> Self {
         if !self.quiet {
             self.bar = Some(bar);
@@ -61,18 +66,23 @@ impl<W: Write> Report<W> {
         self
     }
 
-    // [spec:blobby:req:cli.progress]
+    // [spec:blobby:req:cli.progress+1]
+    /// Sets the totals, and only then shows a terminal's bar, so it never shows a total of nothing.
+    // [spec:blobby:req:cli.progress+1]
     pub fn start(&mut self, files: usize, bytes: u64) {
         self.files = files;
+        self.count();
         if let Some(bar) = &self.bar {
             bar.set_length(bytes);
+            if let Some(target) = self.shown_from_start.take() {
+                bar.set_draw_target(target);
+            }
             bar.enable_steady_tick(Duration::from_millis(100));
         }
-        self.count();
     }
 
     /// The hook that moves the bar as bytes move, when there is a bar.
-    // [spec:blobby:req:cli.progress]
+    // [spec:blobby:req:cli.progress+1]
     pub fn progress(&self) -> Option<Progress> {
         self.bar.clone().map(|bar| {
             let progress: Progress = Arc::new(move |bytes| bar.inc(bytes));
@@ -86,7 +96,7 @@ impl<W: Write> Report<W> {
         }
     }
 
-    // [spec:blobby:req:cli.progress]
+    // [spec:blobby:req:cli.progress+1]
     fn write(&mut self, line: impl Display) -> io::Result<()> {
         let lines = &mut self.lines;
         match &self.bar {
@@ -130,7 +140,7 @@ impl<W: Write> Report<W> {
     }
 
     /// Removes the bar, then gives the summary unless the report is quiet.
-    // [spec:blobby:req:cli.progress]
+    // [spec:blobby:req:cli.progress+1]
     // [spec:blobby:req:cli.quiet]
     pub fn finish(&mut self, summary: impl Display) -> io::Result<()> {
         if let Some(bar) = self.bar.take() {
@@ -148,7 +158,7 @@ impl<W: Write> Report<W> {
 }
 
 /// A transfer that stops early, on an error, takes its bar with it.
-// [spec:blobby:req:cli.progress]
+// [spec:blobby:req:cli.progress+1]
 impl<W> Drop for Report<W> {
     fn drop(&mut self) {
         if let Some(bar) = self.bar.take() {
@@ -192,7 +202,7 @@ mod tests {
         );
     }
 
-    // [spec:blobby:req:cli.progress/test]
+    // [spec:blobby:req:cli.progress+1/test]
     #[test]
     fn bars_appear_only_on_terminals_and_not_quietly() {
         let quiet = Report::new(Vec::new(), true).with_bar(ProgressBar::hidden());
@@ -203,7 +213,7 @@ mod tests {
         assert_eq!(on_terminal.bar.is_some(), io::stderr().is_terminal());
     }
 
-    // [spec:blobby:req:cli.progress/test]
+    // [spec:blobby:req:cli.progress+1/test]
     #[test]
     fn bars_count_bytes_and_files() {
         let bar = styled_bar();
