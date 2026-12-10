@@ -158,7 +158,7 @@ children (
         children (
             {
                 id storage.sas
-                title "Container SAS links: read, create-only upload, and delete"
+                title "Signed links: read and delete for containers, write for one new blob"
                 implements {
                     main (
                         [spec:blobby:def:storage.account]
@@ -168,6 +168,7 @@ children (
                         [spec:blobby:req:storage.sas.lifetime]
                         [spec:blobby:req:storage.sas.container-creation]
                         [spec:blobby:req:storage.account]
+                        [spec:blobby:req:storage.sas.upload-link]
                     )
                 }
                 deps (core.names)
@@ -183,8 +184,27 @@ children (
 
             {
                 id storage.blobs
-                title "Blob calls through SAS links: list, read, block upload without overwrite, delete"
+                title "Blob calls through signed links: list, read, block upload without overwrite, delete"
+                implements {
+                    main (
+                        [spec:blobby:def:storage.blobs]
+                        [spec:blobby:req:storage.blobs.addressing]
+                        [spec:blobby:req:storage.blobs.list]
+                        [spec:blobby:req:storage.blobs.upload]
+                        [spec:blobby:req:storage.blobs.content-type]
+                        [spec:blobby:req:storage.blobs.download]
+                        [spec:blobby:req:storage.blobs.delete]
+                    )
+                }
                 deps (storage.sas infra.docker)
+                log (
+                    {
+                        at 2026-12-10T10:15:47.741059Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
         )
     }

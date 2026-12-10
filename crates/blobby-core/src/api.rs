@@ -6,14 +6,14 @@ use url::Url;
 
 use crate::{BlobPath, StoreName};
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerInfo {
     pub github_client_id: String,
     pub github_url: Url,
 }
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionRequest {
     pub github_token: String,
@@ -28,7 +28,7 @@ impl fmt::Debug for SessionRequest {
     }
 }
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionResponse {
     pub token: String,
@@ -47,7 +47,7 @@ impl fmt::Debug for SessionResponse {
     }
 }
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreAccess {
     pub store: StoreName,
@@ -56,29 +56,22 @@ pub struct StoreAccess {
     pub delete: bool,
 }
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreList {
     pub stores: Vec<StoreAccess>,
 }
 
-// [spec:blobby:def:api]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LinkAccess {
-    Read,
-    Upload,
-}
-
-// [spec:blobby:def:api]
+/// Asks for a link to upload one file. The server refuses it when something is stored at `path`.
+// [spec:blobby:def:api+1]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkRequest {
-    pub access: LinkAccess,
+pub struct UploadRequest {
+    pub path: BlobPath,
 }
 
-/// A container URL whose query holds a signature, so whoever holds it can use the store until
-/// `expires_at`.
-// [spec:blobby:def:api]
+/// A link whose query holds a signature, so whoever holds it can read the store, or upload one
+/// file, until `expires_at`.
+// [spec:blobby:def:api+1]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkResponse {
     pub url: Url,
@@ -98,7 +91,7 @@ impl fmt::Debug for LinkResponse {
     }
 }
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -106,10 +99,11 @@ pub enum ErrorCode {
     Unauthorized,
     Forbidden,
     NotFound,
+    Conflict,
     Unavailable,
 }
 
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[error("{message}")]
 pub struct ApiError {
@@ -118,7 +112,7 @@ pub struct ApiError {
 }
 
 /// The URL of every endpoint, below the server's base URL.
-// [spec:blobby:def:api]
+// [spec:blobby:def:api+1]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoints {
     base: Url,
@@ -129,7 +123,7 @@ impl Endpoints {
         Self { base }
     }
 
-    // [spec:blobby:req:api.endpoints]
+    // [spec:blobby:req:api.endpoints+1]
     fn endpoint<'a>(&self, segments: impl IntoIterator<Item = &'a str>) -> Url {
         let mut url = self.base.clone();
         url.set_query(None);
@@ -142,27 +136,32 @@ impl Endpoints {
         url
     }
 
-    // [spec:blobby:req:api.endpoints]
+    // [spec:blobby:req:api.endpoints+1]
     pub fn info(&self) -> Url {
         self.endpoint(["info"])
     }
 
-    // [spec:blobby:req:api.endpoints]
+    // [spec:blobby:req:api.endpoints+1]
     pub fn session(&self) -> Url {
         self.endpoint(["session"])
     }
 
-    // [spec:blobby:req:api.endpoints]
+    // [spec:blobby:req:api.endpoints+1]
     pub fn stores(&self) -> Url {
         self.endpoint(["stores"])
     }
 
-    // [spec:blobby:req:api.endpoints]
+    // [spec:blobby:req:api.endpoints+1]
     pub fn links(&self, store: &StoreName) -> Url {
         self.endpoint(["stores", store.as_str(), "links"])
     }
 
-    // [spec:blobby:req:api.endpoints]
+    // [spec:blobby:req:api.endpoints+1]
+    pub fn uploads(&self, store: &StoreName) -> Url {
+        self.endpoint(["stores", store.as_str(), "uploads"])
+    }
+
+    // [spec:blobby:req:api.endpoints+1]
     pub fn file(&self, store: &StoreName, path: &BlobPath) -> Url {
         self.endpoint(
             ["stores", store.as_str(), "files"]
@@ -183,7 +182,7 @@ mod tests {
         Endpoints::new(Url::parse(base).unwrap())
     }
 
-    // [spec:blobby:req:api.endpoints/test]
+    // [spec:blobby:req:api.endpoints+1/test]
     #[test]
     fn endpoints_sit_below_the_base_url() {
         for base in ["https://blobby.example.org", "https://blobby.example.org/"] {
@@ -204,6 +203,10 @@ mod tests {
             nested.links(&sme).as_str(),
             "https://example.org/blobby/api/v1/stores/sme/links"
         );
+        assert_eq!(
+            nested.uploads(&sme).as_str(),
+            "https://example.org/blobby/api/v1/stores/sme/uploads"
+        );
         let path = BlobPath::parse("čállin/take #1?.wav").unwrap();
         assert_eq!(
             nested.file(&sme, &path).as_str(),
@@ -211,7 +214,7 @@ mod tests {
         );
     }
 
-    // [spec:blobby:def:api/test]
+    // [spec:blobby:def:api+1/test]
     #[test]
     fn messages_use_snake_case_json() {
         let access = StoreAccess {
@@ -228,11 +231,15 @@ mod tests {
             json!({ "stores": [{ "store": "sme", "read": true, "upload": true, "delete": false }] })
         );
         assert_eq!(
-            serde_json::to_value(LinkRequest {
-                access: LinkAccess::Upload
+            serde_json::to_value(UploadRequest {
+                path: BlobPath::parse("takes/one.wav").unwrap()
             })
             .unwrap(),
-            json!({ "access": "upload" })
+            json!({ "path": "takes/one.wav" })
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::Conflict).unwrap(),
+            json!("conflict")
         );
         let error: ApiError =
             serde_json::from_value(json!({ "code": "not_found", "message": "no such store" }))

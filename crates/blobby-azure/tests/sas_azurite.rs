@@ -1,4 +1,5 @@
 use blobby_azure::{Access, Account, ContainerName, StoreLink};
+use blobby_core::BlobPath;
 use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, StatusCode};
 use url::Url;
@@ -47,7 +48,8 @@ async fn put(client: &Client, url: Url, body: &'static str) -> StatusCode {
 }
 
 // [spec:blobby:req:storage.sas.signature/test]
-// [spec:blobby:req:storage.sas.permissions/test]
+// [spec:blobby:req:storage.sas.permissions+1/test]
+// [spec:blobby:req:storage.sas.upload-link/test]
 // [spec:blobby:req:storage.sas.container-creation/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
@@ -67,17 +69,25 @@ async fn azurite_honours_each_link() {
     assert_eq!(created.status(), StatusCode::CREATED);
 
     let read = link(&account, &container, Access::Read);
-    let upload = link(&account, &container, Access::Upload);
     let delete = link(&account, &container, Access::Delete);
+    let upload = account
+        .upload_link(
+            &container,
+            &BlobPath::parse("takes/first.txt").unwrap(),
+            Timestamp::now() + SignedDuration::from_mins(10),
+        )
+        .unwrap();
 
     assert_eq!(
-        put(&client, blob_url(&upload, "takes/first.txt"), "first").await,
+        put(&client, upload.url().clone(), "first").await,
         StatusCode::CREATED
     );
+    let mut elsewhere = upload.url().clone();
+    elsewhere.set_path(&format!("{}/takes/second.txt", read.url().path()));
     assert_eq!(
-        put(&client, blob_url(&upload, "takes/first.txt"), "replaced").await,
+        put(&client, elsewhere, "second").await,
         StatusCode::FORBIDDEN,
-        "an upload link must not overwrite"
+        "an upload link writes only the blob it names"
     );
     assert_eq!(
         put(&client, blob_url(&read, "takes/second.txt"), "second").await,
@@ -108,9 +118,14 @@ async fn azurite_honours_each_link() {
     assert_eq!(listed.status(), StatusCode::OK);
     assert!(listed.text().await.unwrap().contains("takes/first.txt"));
 
-    for refused in [&read, &upload] {
+    for refused in [read.url().clone(), upload.url().clone()] {
+        let target = if refused == *upload.url() {
+            refused
+        } else {
+            blob_url(&read, "takes/first.txt")
+        };
         let response = client
-            .delete(blob_url(refused, "takes/first.txt"))
+            .delete(target)
             .header("x-ms-version", VERSION)
             .send()
             .await

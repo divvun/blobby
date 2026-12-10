@@ -2,20 +2,21 @@
 
 The server and the CLI speak JSON over HTTPS. `blobby_core::api` defines every request and response, and the URL of every endpoint, so the two cannot disagree.
 
-> [spec:blobby:def:api]
+> [spec:blobby:def:api+1]
 > `blobby_core::api` defines:
 > - `ServerInfo`: the GitHub App's `github_client_id` and the `github_url` to run GitHub's device flow against;
 > - `SessionRequest`: a `github_token` the client obtained through the device flow;
 > - `SessionResponse`: the session `token`, the GitHub `login`, and `expires_at`;
 > - `StoreAccess` (`store`, and whether the caller may `read`, `upload`, and `delete`) and `StoreList` (`stores`);
-> - `LinkAccess` (`Read`, `Upload`), `LinkRequest` (`access`), and `LinkResponse` (`url`, `expires_at`);
-> - `ApiError` (`code`, `message`) and `ErrorCode` (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Unavailable`);
+> - `LinkResponse` (`url`, `expires_at`), a signed link to read a store or to upload one file;
+> - `UploadRequest` (`path`), asking to upload one file;
+> - `ApiError` (`code`, `message`) and `ErrorCode` (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Unavailable`);
 > - `Endpoints`, which builds each endpoint's URL from the server's base URL.
 >
 > All of them serialize as JSON objects with `snake_case` field names and `snake_case` enum values, and timestamps as RFC 3339 strings.
 
-> [spec:blobby:req:api.endpoints]
-> `Endpoints` MUST build these URLs below the server's base URL: `api/v1/info`; `api/v1/session`; `api/v1/stores`; `api/v1/stores/<store>/links`; and `api/v1/stores/<store>/files/<path>`, where each segment of the blob path is its own percent-encoded URL segment.
+> [spec:blobby:req:api.endpoints+1]
+> `Endpoints` MUST build these URLs below the server's base URL: `api/v1/info`; `api/v1/session`; `api/v1/stores`; `api/v1/stores/<store>/links`; `api/v1/stores/<store>/uploads`; and `api/v1/stores/<store>/files/<path>`, where each segment of the blob path is its own percent-encoded URL segment.
 
 > [spec:blobby:req:api.names]
 > `StoreName` and `BlobPath` MUST serialize as strings and MUST deserialize only from strings that `StoreName::parse` and `BlobPath::parse` accept, so a malformed name cannot enter through a request or response.

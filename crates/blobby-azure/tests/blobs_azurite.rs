@@ -1,0 +1,296 @@
+use std::{
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use blobby_azure::{Access, Account, BlobError, Blobs, ContainerName, StoreLink};
+use blobby_core::{Blake3Hash, BlobPath};
+use jiff::{SignedDuration, Timestamp};
+use reqwest::{Client, StatusCode};
+use url::Url;
+
+const AZURITE_ACCOUNT: &str = "devstoreaccount1";
+const AZURITE_KEY: &str =
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+
+struct Store {
+    account: Account,
+    container: ContainerName,
+    read: Url,
+    delete: Url,
+}
+
+impl Store {
+    fn upload(&self, path: &BlobPath) -> Url {
+        self.account
+            .upload_link(
+                &self.container,
+                path,
+                Timestamp::now() + SignedDuration::from_mins(10),
+            )
+            .unwrap()
+            .url()
+            .clone()
+    }
+}
+
+async fn store() -> Store {
+    let endpoint = std::env::var("AZURITE_BLOB_URL").expect("AZURITE_BLOB_URL must be set");
+    let account = Account::new(
+        AZURITE_ACCOUNT,
+        AZURITE_KEY,
+        Some(Url::parse(&endpoint).unwrap()),
+    )
+    .unwrap();
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let container = ContainerName::parse(&format!(
+        "blobs-{}-{}",
+        Timestamp::now().as_nanosecond(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+    .unwrap();
+    let created = Client::new()
+        .put(account.container_creation_link(&container))
+        .header("x-ms-version", "2021-08-06")
+        .header("content-length", "0")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let link = |access| -> StoreLink {
+        account
+            .container_link(
+                &container,
+                access,
+                Timestamp::now() + SignedDuration::from_mins(10),
+            )
+            .unwrap()
+    };
+    let read = link(Access::Read).url().clone();
+    let delete = link(Access::Delete).url().clone();
+    Store {
+        account,
+        container,
+        read,
+        delete,
+    }
+}
+
+fn file(dir: &Path, name: &str, contents: &[u8]) -> (std::path::PathBuf, Blake3Hash) {
+    let path = dir.join(name);
+    std::fs::write(&path, contents).unwrap();
+    (path, Blake3Hash::of_reader(contents).unwrap())
+}
+
+fn path(text: &str) -> BlobPath {
+    BlobPath::parse(text).unwrap()
+}
+
+// [spec:blobby:req:storage.blobs.upload/test]
+// [spec:blobby:req:storage.blobs.download/test]
+// [spec:blobby:req:storage.blobs.addressing/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn uploads_round_trip_and_are_never_overwritten() {
+    let store = store().await;
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = Blobs::default().with_block_size(1024);
+
+    let (small, small_hash) = file(dir.path(), "small.wav", b"small take");
+    blobs
+        .upload_file(
+            &store.upload(&path("takes/čállin.wav")),
+            &path("takes/čállin.wav"),
+            &small,
+            small_hash,
+        )
+        .await
+        .unwrap();
+    let large: Vec<u8> = (0..5000_u32).map(|i| (i % 251) as u8).collect();
+    let (large_file, large_hash) = file(dir.path(), "large.flac", &large);
+    blobs
+        .upload_file(
+            &store.upload(&path("takes/large.flac")),
+            &path("takes/large.flac"),
+            &large_file,
+            large_hash,
+        )
+        .await
+        .unwrap();
+
+    let mut received = Vec::new();
+    let download = blobs
+        .download(&store.read, &path("takes/large.flac"), &mut received)
+        .await
+        .unwrap();
+    assert_eq!(received, large);
+    assert_eq!(download.size, 5000);
+    assert_eq!(download.blake3, large_hash);
+    assert!(download.verified);
+
+    let properties = blobs
+        .properties(&store.read, &path("takes/čállin.wav"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(properties.size, 10);
+    assert_eq!(properties.blake3, Some(small_hash));
+
+    let (other, other_hash) = file(dir.path(), "other.wav", b"different take");
+    assert!(matches!(
+        blobs
+            .upload_file(
+                &store.upload(&path("takes/čállin.wav")),
+                &path("takes/čállin.wav"),
+                &other,
+                other_hash
+            )
+            .await,
+        Err(BlobError::Exists(_))
+    ));
+    let bigger: Vec<u8> = vec![7; 3000];
+    let (bigger_file, bigger_hash) = file(dir.path(), "bigger.flac", &bigger);
+    assert!(matches!(
+        blobs
+            .upload_file(
+                &store.upload(&path("takes/large.flac")),
+                &path("takes/large.flac"),
+                &bigger_file,
+                bigger_hash
+            )
+            .await,
+        Err(BlobError::Exists(_))
+    ));
+    let mut unchanged = Vec::new();
+    blobs
+        .download(&store.read, &path("takes/large.flac"), &mut unchanged)
+        .await
+        .unwrap();
+    assert_eq!(
+        unchanged, large,
+        "committing blocks over an existing blob is refused"
+    );
+    let mut still = Vec::new();
+    blobs
+        .download(&store.read, &path("takes/čállin.wav"), &mut still)
+        .await
+        .unwrap();
+    assert_eq!(still, b"small take", "the existing file is untouched");
+}
+
+// [spec:blobby:req:storage.blobs.download/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn downloads_catch_contents_that_mismatch_their_hash() {
+    let store = store().await;
+    let client = Client::new();
+    let put = |name: &str, metadata: Option<&str>| {
+        let url = store.upload(&path(name));
+        let mut request = client
+            .put(url)
+            .header("x-ms-version", "2021-08-06")
+            .header("x-ms-blob-type", "BlockBlob")
+            .body("tampered");
+        if let Some(hash) = metadata {
+            request = request.header("x-ms-meta-blake3", hash);
+        }
+        request.send()
+    };
+    let recorded = Blake3Hash::of_reader(&b"original"[..]).unwrap().to_string();
+    assert_eq!(
+        put("tampered.wav", Some(&recorded)).await.unwrap().status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        put("unrecorded.wav", None).await.unwrap().status(),
+        StatusCode::CREATED
+    );
+
+    let blobs = Blobs::default();
+    assert!(matches!(
+        blobs
+            .download(&store.read, &path("tampered.wav"), &mut Vec::new())
+            .await,
+        Err(BlobError::HashMismatch { .. })
+    ));
+    let unrecorded = blobs
+        .download(&store.read, &path("unrecorded.wav"), &mut Vec::new())
+        .await
+        .unwrap();
+    assert!(!unrecorded.verified);
+    assert!(matches!(
+        blobs
+            .download(&store.read, &path("missing.wav"), &mut Vec::new())
+            .await,
+        Err(BlobError::NotFound(_))
+    ));
+}
+
+// [spec:blobby:req:storage.blobs.list/test]
+// [spec:blobby:req:storage.blobs.delete/test]
+// [spec:blobby:def:storage.blobs/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn listings_follow_pages_and_prefixes_and_deletes_remove() {
+    let store = store().await;
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = Blobs::default().with_page_size(2);
+    let mut names = Vec::new();
+    for index in 0..5 {
+        let name = format!("speaker-{index}/take.wav");
+        let (local, hash) = file(
+            dir.path(),
+            &format!("{index}.wav"),
+            format!("take {index}").as_bytes(),
+        );
+        blobs
+            .upload_file(&store.upload(&path(&name)), &path(&name), &local, hash)
+            .await
+            .unwrap();
+        names.push(name);
+    }
+    let (notes, notes_hash) = file(dir.path(), "notes.txt", b"notes");
+    blobs
+        .upload_file(
+            &store.upload(&path("notes.txt")),
+            &path("notes.txt"),
+            &notes,
+            notes_hash,
+        )
+        .await
+        .unwrap();
+
+    let all = blobs.list(&store.read, None).await.unwrap();
+    assert_eq!(all.len(), 6);
+    let speakers = blobs.list(&store.read, Some("speaker-")).await.unwrap();
+    assert_eq!(
+        speakers
+            .iter()
+            .map(|blob| blob.name.clone())
+            .collect::<Vec<_>>(),
+        names
+    );
+    assert!(
+        speakers
+            .iter()
+            .all(|blob| blob.blake3.is_some() && blob.size == 6)
+    );
+
+    assert!(
+        blobs
+            .delete(&store.delete, &path("notes.txt"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !blobs
+            .delete(&store.delete, &path("notes.txt"))
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        blobs.delete(&store.read, &path(&names[0])).await,
+        Err(BlobError::Refused { status: 403, .. })
+    ));
+    assert_eq!(blobs.list(&store.read, None).await.unwrap().len(), 5);
+}

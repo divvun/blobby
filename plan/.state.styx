@@ -1,13 +1,13 @@
 schema_version 7
 
-last_sync_at 2026-12-10T09:51:45.320185Z
+last_sync_at 2026-12-10T10:25:42.748649Z
 
 rule_versions (
     {id access.cache, version 0}
     {id access.permissions, version 0}
     {id access.rules, version 0}
-    {id api, version 0}
-    {id api.endpoints, version 0}
+    {id api, version 1}
+    {id api.endpoints, version 1}
     {id api.names, version 0}
     {id api.redaction, version 0}
     {id config, version 0}
@@ -24,12 +24,20 @@ rule_versions (
     {id names.blob-path, version 0}
     {id names.local-path, version 0}
     {id names.store, version 0}
-    {id storage.account, version 0}
+    {id storage.account, version 1}
+    {id storage.blobs, version 0}
+    {id storage.blobs.addressing, version 0}
+    {id storage.blobs.content-type, version 0}
+    {id storage.blobs.delete, version 0}
+    {id storage.blobs.download, version 0}
+    {id storage.blobs.list, version 0}
+    {id storage.blobs.upload, version 0}
     {id storage.container-name, version 0}
     {id storage.sas.container-creation, version 0}
-    {id storage.sas.lifetime, version 0}
-    {id storage.sas.permissions, version 0}
+    {id storage.sas.lifetime, version 1}
+    {id storage.sas.permissions, version 1}
     {id storage.sas.signature, version 0}
+    {id storage.sas.upload-link, version 0}
 )
 
 derived_priorities (
@@ -115,8 +123,8 @@ impl_evidence (
         {impl_name main, rule api.names}
         {impl_name main, rule api.redaction}
     ), rule_versions_seen (
-        {id api, version 0}
-        {id api.endpoints, version 0}
+        {id api, version 1}
+        {id api.endpoints, version 1}
         {id api.names, version 0}
         {id api.redaction, version 0}
     )}
@@ -152,6 +160,31 @@ impl_evidence (
         {id names.local-path, version 0}
         {id names.store, version 0}
     )}
+    {id storage.blobs, covered_rules (
+        storage.blobs
+        storage.blobs.addressing
+        storage.blobs.content-type
+        storage.blobs.delete
+        storage.blobs.download
+        storage.blobs.list
+        storage.blobs.upload
+    ), covered_claims (
+        {impl_name main, rule storage.blobs}
+        {impl_name main, rule storage.blobs.addressing}
+        {impl_name main, rule storage.blobs.content-type}
+        {impl_name main, rule storage.blobs.delete}
+        {impl_name main, rule storage.blobs.download}
+        {impl_name main, rule storage.blobs.list}
+        {impl_name main, rule storage.blobs.upload}
+    ), rule_versions_seen (
+        {id storage.blobs, version 0}
+        {id storage.blobs.addressing, version 0}
+        {id storage.blobs.content-type, version 0}
+        {id storage.blobs.delete, version 0}
+        {id storage.blobs.download, version 0}
+        {id storage.blobs.list, version 0}
+        {id storage.blobs.upload, version 0}
+    )}
     {id storage.sas, covered_rules (
         storage.account
         storage.container-name
@@ -159,6 +192,7 @@ impl_evidence (
         storage.sas.lifetime
         storage.sas.permissions
         storage.sas.signature
+        storage.sas.upload-link
     ), covered_claims (
         {impl_name main, rule storage.account}
         {impl_name main, rule storage.container-name}
@@ -166,13 +200,15 @@ impl_evidence (
         {impl_name main, rule storage.sas.lifetime}
         {impl_name main, rule storage.sas.permissions}
         {impl_name main, rule storage.sas.signature}
+        {impl_name main, rule storage.sas.upload-link}
     ), rule_versions_seen (
-        {id storage.account, version 0}
+        {id storage.account, version 1}
         {id storage.container-name, version 0}
         {id storage.sas.container-creation, version 0}
-        {id storage.sas.lifetime, version 0}
-        {id storage.sas.permissions, version 0}
+        {id storage.sas.lifetime, version 1}
+        {id storage.sas.permissions, version 1}
         {id storage.sas.signature, version 0}
+        {id storage.sas.upload-link, version 0}
     )}
 )
 

@@ -7,13 +7,15 @@ use secrecy::{ExposeSecret as _, SecretSlice};
 use sha2::Sha256;
 use url::{Host, Url};
 
+use blobby_core::BlobPath;
+
 /// The Blob service version every link is signed for.
 const VERSION: &str = "2021-08-06";
 const MAX_LINK_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 const CREATION_LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(15);
 const MIN_KEY_BYTES: usize = 32;
 
-// [spec:blobby:def:storage.account]
+// [spec:blobby:def:storage.account+1]
 #[derive(Debug, thiserror::Error)]
 pub enum AzureError {
     #[error("a storage account name is 3 to 24 lowercase ASCII letters and digits")]
@@ -30,7 +32,7 @@ pub enum AzureError {
     Lifetime,
 }
 
-// [spec:blobby:def:storage.account]
+// [spec:blobby:def:storage.account+1]
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ContainerName(String);
 
@@ -63,29 +65,32 @@ impl fmt::Display for ContainerName {
     }
 }
 
-/// What a link lets its holder do in one container.
-// [spec:blobby:def:storage.account]
+/// What a container link lets its holder do. None can create or replace a blob; that takes an
+/// upload link, which names one blob.
+// [spec:blobby:def:storage.account+1]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Access {
     Read,
-    Upload,
     Delete,
 }
 
 impl Access {
-    /// No access grants `w`: with only `c`, Azure refuses to replace a blob that exists.
-    // [spec:blobby:req:storage.sas.permissions]
+    // [spec:blobby:req:storage.sas.permissions+1]
     pub fn permissions(self) -> &'static str {
         match self {
             Access::Read => "rl",
-            Access::Upload => "rcl",
             Access::Delete => "d",
         }
     }
 }
 
-/// A container URL whose query carries a signature, valid until `expires_at`.
-// [spec:blobby:def:storage.account]
+/// Azure accepts block uploads only with `w`, which could also replace a blob, so upload links
+/// name exactly one blob.
+// [spec:blobby:req:storage.sas.permissions+1]
+const UPLOAD_PERMISSIONS: &str = "cw";
+
+/// A container or blob URL whose query carries a signature, valid until `expires_at`.
+// [spec:blobby:def:storage.account+1]
 #[derive(Clone, PartialEq, Eq)]
 pub struct StoreLink {
     url: Url,
@@ -102,7 +107,7 @@ impl StoreLink {
     }
 }
 
-// [spec:blobby:req:storage.account]
+// [spec:blobby:req:storage.account+1]
 impl fmt::Debug for StoreLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut unsigned = self.url.clone();
@@ -115,14 +120,14 @@ impl fmt::Debug for StoreLink {
     }
 }
 
-// [spec:blobby:def:storage.account]
+// [spec:blobby:def:storage.account+1]
 pub struct Account {
     name: String,
     key: SecretSlice<u8>,
     endpoint: Url,
 }
 
-// [spec:blobby:req:storage.account]
+// [spec:blobby:req:storage.account+1]
 impl fmt::Debug for Account {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Account")
@@ -133,7 +138,7 @@ impl fmt::Debug for Account {
     }
 }
 
-// [spec:blobby:req:storage.account]
+// [spec:blobby:req:storage.account+1]
 fn endpoint_allowed(endpoint: &Url) -> bool {
     match endpoint.scheme() {
         "https" => endpoint.host().is_some(),
@@ -152,7 +157,7 @@ fn format_expiry(at: Timestamp) -> String {
 }
 
 impl Account {
-    // [spec:blobby:req:storage.account]
+    // [spec:blobby:req:storage.account+1]
     pub fn new(name: &str, key: &str, endpoint: Option<Url>) -> Result<Self, AzureError> {
         let valid_name = (3..=24).contains(&name.len())
             && name
@@ -209,13 +214,17 @@ impl Account {
         STANDARD.encode(mac.finalize().into_bytes())
     }
 
-    // [spec:blobby:req:storage.sas.permissions]
+    /// Signs a service SAS for `resource` (`/blob/<account>/...`) of type `resource_type`, as
+    /// the query of `url`.
     // [spec:blobby:req:storage.sas.signature]
-    // [spec:blobby:req:storage.sas.lifetime]
-    pub fn container_link(
+    // [spec:blobby:req:storage.sas.lifetime+1]
+    // [spec:blobby:req:storage.sas.upload-link]
+    fn service_link(
         &self,
-        container: &ContainerName,
-        access: Access,
+        mut url: Url,
+        resource: &str,
+        resource_type: &str,
+        permissions: &str,
         expires_at: Timestamp,
     ) -> Result<StoreLink, AzureError> {
         let now = Timestamp::now();
@@ -225,19 +234,17 @@ impl Account {
         let expires_at =
             Timestamp::from_second(expires_at.as_second()).map_err(|_| AzureError::Lifetime)?;
         let expiry = format_expiry(expires_at);
-        let permissions = access.permissions();
         let protocol = self.protocol();
-        let resource = format!("/blob/{}/{container}", self.name);
         let string_to_sign = [
             permissions,
             "",
             &expiry,
-            &resource,
+            resource,
             "",
             "",
             protocol,
             VERSION,
-            "c",
+            resource_type,
             "",
             "",
             "",
@@ -247,13 +254,11 @@ impl Account {
             "",
         ]
         .join("\n");
-
-        let mut url = self.container_url(container);
         {
             let mut query = url.query_pairs_mut();
             query
                 .append_pair("sv", VERSION)
-                .append_pair("sr", "c")
+                .append_pair("sr", resource_type)
                 .append_pair("sp", permissions)
                 .append_pair("se", &expiry);
             if !protocol.is_empty() {
@@ -262,6 +267,45 @@ impl Account {
             query.append_pair("sig", &self.sign(&string_to_sign));
         }
         Ok(StoreLink { url, expires_at })
+    }
+
+    // [spec:blobby:req:storage.sas.permissions+1]
+    // [spec:blobby:req:storage.sas.signature]
+    pub fn container_link(
+        &self,
+        container: &ContainerName,
+        access: Access,
+        expires_at: Timestamp,
+    ) -> Result<StoreLink, AzureError> {
+        self.service_link(
+            self.container_url(container),
+            &format!("/blob/{}/{container}", self.name),
+            "c",
+            access.permissions(),
+            expires_at,
+        )
+    }
+
+    /// A link that can write the one blob at `path`. Issue it only when nothing is stored there.
+    // [spec:blobby:req:storage.sas.permissions+1]
+    // [spec:blobby:req:storage.sas.upload-link]
+    pub fn upload_link(
+        &self,
+        container: &ContainerName,
+        path: &BlobPath,
+        expires_at: Timestamp,
+    ) -> Result<StoreLink, AzureError> {
+        let mut url = self.container_url(container);
+        url.path_segments_mut()
+            .expect("an http or https endpoint has a path")
+            .extend(path.segments());
+        self.service_link(
+            url,
+            &format!("/blob/{}/{container}/{path}", self.name),
+            "b",
+            UPLOAD_PERMISSIONS,
+            expires_at,
+        )
     }
 
     /// A link to create `container`, for provisioning stores.
@@ -337,7 +381,7 @@ mod tests {
         ("sámi", false),
     ];
 
-    // [spec:blobby:def:storage.account/test]
+    // [spec:blobby:def:storage.account+1/test]
     // [spec:blobby:syn:storage.container-name/test]
     #[test]
     fn container_name_corpus() {
@@ -348,7 +392,7 @@ mod tests {
         assert!(ContainerName::parse(&"a".repeat(64)).is_err());
     }
 
-    // [spec:blobby:req:storage.account/test]
+    // [spec:blobby:req:storage.account+1/test]
     #[test]
     fn accounts_validate_name_key_and_endpoint() {
         assert!(matches!(
@@ -389,7 +433,7 @@ mod tests {
         }
     }
 
-    // [spec:blobby:req:storage.account/test]
+    // [spec:blobby:req:storage.account+1/test]
     #[test]
     fn debug_output_hides_the_key_and_signature() {
         let account = account();
@@ -405,16 +449,12 @@ mod tests {
         assert!(!format!("{link:?}").contains(&signature));
     }
 
-    // [spec:blobby:req:storage.sas.permissions/test]
+    // [spec:blobby:req:storage.sas.permissions+1/test]
     #[test]
     fn each_access_grants_exactly_its_permissions() {
         let account = account();
         let container = ContainerName::parse("sme").unwrap();
-        for (access, permissions) in [
-            (Access::Read, "rl"),
-            (Access::Upload, "rcl"),
-            (Access::Delete, "d"),
-        ] {
+        for (access, permissions) in [(Access::Read, "rl"), (Access::Delete, "d")] {
             let link = account
                 .container_link(
                     &container,
@@ -424,8 +464,18 @@ mod tests {
                 .unwrap();
             let sp = query(link.url())["sp"].clone();
             assert_eq!(sp, permissions);
-            assert!(!sp.contains('w'));
+            assert!(!sp.contains('w') && !sp.contains('c'));
         }
+        let upload = account
+            .upload_link(
+                &container,
+                &BlobPath::parse("takes/one.wav").unwrap(),
+                Timestamp::now() + SignedDuration::from_hours(1),
+            )
+            .unwrap();
+        let q = query(upload.url());
+        assert_eq!((q["sp"].as_str(), q["sr"].as_str()), ("cw", "b"));
+        assert!(upload.url().path().ends_with("/sme/takes/one.wav"));
     }
 
     // [spec:blobby:req:storage.sas.signature/test]
@@ -437,7 +487,7 @@ mod tests {
             .round(jiff::Unit::Second)
             .unwrap();
         let link = account
-            .container_link(&container, Access::Upload, expires_at)
+            .container_link(&container, Access::Read, expires_at)
             .unwrap();
         let q = query(link.url());
         assert_eq!(q["sv"], "2021-08-06");
@@ -450,7 +500,7 @@ mod tests {
         assert_eq!(link.expires_at().as_second(), expires_at.as_second());
 
         let string_to_sign = format!(
-            "rcl\n\n{}\n/blob/blobbytest/speech-sme\n\n\nhttps\n2021-08-06\nc\n\n\n\n\n\n\n",
+            "rl\n\n{}\n/blob/blobbytest/speech-sme\n\n\nhttps\n2021-08-06\nc\n\n\n\n\n\n\n",
             q["se"]
         );
         let mut mac = Hmac::<Sha256>::new_from_slice(&STANDARD.decode(KEY).unwrap()).unwrap();
@@ -474,7 +524,34 @@ mod tests {
         );
     }
 
-    // [spec:blobby:req:storage.sas.lifetime/test]
+    // [spec:blobby:req:storage.sas.upload-link/test]
+    #[test]
+    fn upload_links_sign_exactly_one_blob() {
+        let account = account();
+        let container = ContainerName::parse("speech-sme").unwrap();
+        let path = BlobPath::parse("takes/čállin 1.wav").unwrap();
+        let link = account
+            .upload_link(
+                &container,
+                &path,
+                Timestamp::now() + SignedDuration::from_hours(4),
+            )
+            .unwrap();
+        assert_eq!(
+            link.url().as_str().split('?').next().unwrap(),
+            "https://blobbytest.blob.core.windows.net/speech-sme/takes/%C4%8D%C3%A1llin%201.wav"
+        );
+        let q = query(link.url());
+        let string_to_sign = format!(
+            "cw\n\n{}\n/blob/blobbytest/speech-sme/takes/čállin 1.wav\n\n\nhttps\n2021-08-06\nb\n\n\n\n\n\n\n",
+            q["se"]
+        );
+        let mut mac = Hmac::<Sha256>::new_from_slice(&STANDARD.decode(KEY).unwrap()).unwrap();
+        mac.update(string_to_sign.as_bytes());
+        assert_eq!(q["sig"], STANDARD.encode(mac.finalize().into_bytes()));
+    }
+
+    // [spec:blobby:req:storage.sas.lifetime+1/test]
     #[test]
     fn links_must_expire_soon_but_not_already() {
         let account = account();
@@ -485,6 +562,10 @@ mod tests {
         ] {
             assert!(matches!(
                 account.container_link(&container, Access::Read, expires_at),
+                Err(AzureError::Lifetime)
+            ));
+            assert!(matches!(
+                account.upload_link(&container, &BlobPath::parse("a.wav").unwrap(), expires_at),
                 Err(AzureError::Lifetime)
             ));
         }
