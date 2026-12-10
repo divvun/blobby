@@ -116,7 +116,7 @@ assertions (
     {id infra.workspace, kind @complete, author "brendan@necessary.nu", at 2026-12-10T09:50:59.456322Z}
     {id infra.docker, kind @complete, author "brendan@necessary.nu", at 2026-12-10T09:53:01.005497Z}
     {id infra.ci, kind @complete, author "brendan@necessary.nu", at 2026-12-10T10:04:00.980865Z}
-    {id infra.dev, kind @doing, author "brendan@necessary.nu", at 2026-12-10T13:40:16.551187Z}
+    {id infra.dev, kind @complete, author "brendan@necessary.nu", at 2026-12-10T13:51:29.654465Z}
 )
 
 impl_evidence (
