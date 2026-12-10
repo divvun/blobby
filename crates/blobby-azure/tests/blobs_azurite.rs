@@ -227,6 +227,7 @@ async fn downloads_catch_contents_that_mismatch_their_hash() {
 }
 
 // [spec:blobby:req:storage.blobs.list/test]
+// [spec:blobby:req:storage.blobs.list-level/test]
 // [spec:blobby:req:storage.blobs.delete/test]
 // [spec:blobby:def:storage.blobs/test]
 #[tokio::test]
@@ -275,6 +276,33 @@ async fn listings_follow_pages_and_prefixes_and_deletes_remove() {
             .iter()
             .all(|blob| blob.blake3.is_some() && blob.size == 6)
     );
+
+    let (mut prefixes, mut top) = (Vec::new(), Vec::new());
+    let mut marker = None;
+    loop {
+        let level = blobs
+            .list_level(&store.read, "", marker.as_deref())
+            .await
+            .unwrap();
+        assert!(level.prefixes.len() + level.blobs.len() <= 2);
+        prefixes.extend(level.prefixes);
+        top.extend(level.blobs.into_iter().map(|blob| blob.name));
+        match level.next_marker {
+            Some(next) => marker = Some(next),
+            None => break,
+        }
+    }
+    let speaker_dirs: Vec<String> = (0..5).map(|index| format!("speaker-{index}/")).collect();
+    assert_eq!(prefixes, speaker_dirs);
+    assert_eq!(top, ["notes.txt"]);
+    let below = blobs
+        .list_level(&store.read, "speaker-1/", None)
+        .await
+        .unwrap();
+    assert_eq!(below.blobs.len(), 1);
+    assert_eq!(below.blobs[0].name, "speaker-1/take.wav");
+    assert!(below.blobs[0].blake3.is_some());
+    assert!(below.prefixes.is_empty());
 
     assert!(
         blobs

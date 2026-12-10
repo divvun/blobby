@@ -1,6 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use blobby_azure::Access;
+use blobby_core::{BlobPath, StoreName};
 use dioxus::prelude::*;
 use frosh::{
     App, Context, Document, Head,
@@ -9,14 +11,15 @@ use frosh::{
         http::{StatusCode, header},
     },
 };
+use jiff::Timestamp;
 use trapezia::{
     github::LoginBinding,
     web::cookie::{CookieConfig, clear_cookie_header, read_cookie, set_cookie_header},
 };
-use url::Url;
+use url::{Url, form_urlencoded};
 
 use crate::{
-    api::{AppState, Session, caller},
+    api::{AppState, OWN_LINK_LIFETIME, Session, caller},
     login::{BrowserLogin, LoginError, SESSION_LIFETIME, TokenVerifier},
     permissions::MembershipSource,
 };
@@ -31,6 +34,11 @@ body { font-family: system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; 
 header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ccc; margin-bottom: 1.5rem; }
 header a { font-weight: bold; text-decoration: none; color: inherit; }
 form { display: inline; }
+nav { margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid #eee; }
+td.size { text-align: right; white-space: nowrap; }
+code { font-size: 0.85em; }
 ";
 
 type State<V, M> = Arc<AppState<V, M>>;
@@ -164,6 +172,230 @@ where
         }
     };
     render(&ctx, StatusCode::OK, "Stores", body)
+}
+
+/// A size for people: bytes below a KiB, else one decimal of the largest binary unit that fits.
+// [spec:blobby:req:web.browse]
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+/// The address of `store`'s listing of `folder`, from the page starting at `page`.
+// [spec:blobby:req:web.browse]
+fn listing_href(store: &StoreName, folder: Option<&str>, page: Option<&str>) -> String {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    if let Some(folder) = folder {
+        query.append_pair("prefix", folder);
+    }
+    if let Some(page) = page {
+        query.append_pair("page", page);
+    }
+    match query.finish() {
+        query if query.is_empty() => format!("/stores/{store}"),
+        query => format!("/stores/{store}?{query}"),
+    }
+}
+
+struct Folder {
+    name: String,
+    href: String,
+}
+
+struct File {
+    name: String,
+    size: String,
+    bytes: u64,
+    blake3: Option<String>,
+}
+
+// [spec:blobby:req:web.browse]
+async fn browse<V, M>(ctx: Context<State<V, M>>) -> Response
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let Ok(session) = caller(ctx.req()) else {
+        let here = ctx
+            .req()
+            .uri()
+            .path_and_query()
+            .map_or("/", |here| here.as_str());
+        let return_to: String = form_urlencoded::byte_serialize(here.as_bytes()).collect();
+        return see_other(&format!("/auth/github?return_to={return_to}")).finish();
+    };
+    let state = ctx.state().clone();
+    let Some(store) = ctx
+        .param("store")
+        .and_then(|name| StoreName::parse(name).ok())
+        .and_then(|name| state.configured(&name))
+    else {
+        return failure(&ctx, StatusCode::NOT_FOUND, "There is no such store.");
+    };
+    match state
+        .permissions
+        .permissions(&session.data.login, &store.name)
+        .await
+    {
+        Ok(access) if access.read => {}
+        Ok(_) => {
+            let message = format!("You may not read {}.", store.name);
+            return failure(&ctx, StatusCode::FORBIDDEN, &message);
+        }
+        Err(error) => {
+            tracing::warn!(target: "blobby::web", error = %error, "permissions unavailable");
+            return failure(
+                &ctx,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "GitHub could not be asked which stores you may use. Try again shortly.",
+            );
+        }
+    }
+    let folder = match ctx
+        .query_param("prefix")
+        .filter(|prefix| !prefix.is_empty())
+    {
+        None => None,
+        Some(prefix) => match BlobPath::parse(&prefix) {
+            Ok(folder) => Some(folder),
+            Err(_) => {
+                return failure(&ctx, StatusCode::BAD_REQUEST, "That is not a folder name.");
+            }
+        },
+    };
+    let below = folder
+        .as_ref()
+        .map(|folder| format!("{folder}/"))
+        .unwrap_or_default();
+    let listed = match state.account.container_link(
+        &store.container,
+        Access::Read,
+        Timestamp::now() + OWN_LINK_LIFETIME,
+    ) {
+        Ok(link) => {
+            let page = ctx.query_param("page");
+            state
+                .blobs
+                .list_level(link.url(), &below, page.as_deref())
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    let level = match listed {
+        Ok(level) => level,
+        Err(error) => {
+            tracing::warn!(target: "blobby::web", %error, store = %store.name, "listing failed");
+            return failure(
+                &ctx,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The store could not be listed. Try again shortly.",
+            );
+        }
+    };
+
+    let name = store.name.clone();
+    let mut crumbs = vec![(name.to_string(), listing_href(&name, None, None))];
+    if let Some(folder) = &folder {
+        let segments: Vec<&str> = folder.segments().collect();
+        for end in 1..=segments.len() {
+            let path = segments[..end].join("/");
+            crumbs.push((
+                segments[end - 1].to_owned(),
+                listing_href(&name, Some(&path), None),
+            ));
+        }
+    }
+    let folders: Vec<Folder> = level
+        .prefixes
+        .iter()
+        .map(|prefix| {
+            let path = prefix.trim_end_matches('/');
+            Folder {
+                name: format!("{}/", path.strip_prefix(&below).unwrap_or(path)),
+                href: listing_href(&name, Some(path), None),
+            }
+        })
+        .collect();
+    let files: Vec<File> = level
+        .blobs
+        .iter()
+        .map(|blob| File {
+            name: blob
+                .name
+                .strip_prefix(&below)
+                .unwrap_or(&blob.name)
+                .to_owned(),
+            size: human_size(blob.size),
+            bytes: blob.size,
+            blake3: blob.blake3.map(|hash| hash.to_string()),
+        })
+        .collect();
+    let more = level
+        .next_marker
+        .as_deref()
+        .map(|marker| listing_href(&name, folder.as_ref().map(BlobPath::as_str), Some(marker)));
+    let title = match &folder {
+        Some(folder) => format!("{folder} in {name}"),
+        None => name.to_string(),
+    };
+    let empty = folders.is_empty() && files.is_empty();
+    let body = rsx! {
+        nav {
+            for (index, (label, href)) in crumbs.into_iter().enumerate() {
+                if index > 0 { " / " }
+                a { href: "{href}", "{label}" }
+            }
+        }
+        if empty {
+            p { "Nothing is stored here." }
+        } else {
+            table {
+                thead {
+                    tr {
+                        th { "Name" }
+                        th { "Size" }
+                        th { "BLAKE3" }
+                    }
+                }
+                tbody {
+                    for folder in folders {
+                        tr {
+                            td { a { href: "{folder.href}", "{folder.name}" } }
+                            td {}
+                            td {}
+                        }
+                    }
+                    for file in files {
+                        tr {
+                            td { "{file.name}" }
+                            td { class: "size", title: "{file.bytes} bytes", "{file.size}" }
+                            td {
+                                if let Some(hash) = file.blake3 {
+                                    code { title: "{hash}", "{&hash[..16]}…" }
+                                } else {
+                                    "not recorded"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(more) = more {
+            p { a { href: "{more}", "More files" } }
+        }
+    };
+    render(&ctx, StatusCode::OK, &title, body)
 }
 
 // [spec:blobby:req:web.login.start]
@@ -322,6 +554,7 @@ where
     App::with_state(state)
         .rsx_app_wrapper(document::<State<V, M>>)
         .get("/", home::<V, M>)
+        .get("/stores/:store", browse::<V, M>)
         .get("/auth/github", start_login::<V, M>)
         .get("/auth/github/callback", finish_login::<V, M>)
         .post("/auth/logout", logout::<V, M>)
@@ -351,6 +584,23 @@ mod tests {
             "/{}",
             "a".repeat(MAX_RETURN_TO_BYTES)
         )));
+    }
+
+    // [spec:blobby:req:web.browse/test]
+    #[test]
+    fn sizes_and_listing_addresses_read_well() {
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1023), "1023 B");
+        assert_eq!(human_size(1024), "1.0 KiB");
+        assert_eq!(human_size(5 * 1024 * 1024 + 1), "5.0 MiB");
+        assert_eq!(human_size(u64::MAX), "16384.0 PiB");
+
+        let sme = StoreName::parse("sme").unwrap();
+        assert_eq!(listing_href(&sme, None, None), "/stores/sme");
+        assert_eq!(
+            listing_href(&sme, Some("čállin/take 1+2"), Some("m&k")),
+            "/stores/sme?prefix=%C4%8D%C3%A1llin%2Ftake+1%2B2&page=m%26k"
+        );
     }
 
     // [spec:blobby:req:web.logout/test]

@@ -22,3 +22,6 @@ The web viewer lets people sign in through GitHub in a browser, browse the store
 
 > [spec:blobby:req:web.home]
 > `GET /` MUST offer someone signed out a link to sign in with GitHub. To someone signed in, it MUST show their GitHub login, a button to sign out, and the stores they may read, each linking to `/stores/<store>`.
+
+> [spec:blobby:req:web.browse]
+> `GET /stores/<store>` MUST redirect someone signed out with 303 to `/auth/github`, with the page's path and query as `return_to`. To someone signed in it MUST answer an error page with 404 for a store that is not configured, 403 when they may not read it, 400 for a `prefix` query parameter that is not a valid `BlobPath`, and 503 when GitHub or storage fails. Otherwise it MUST list one page of what lies directly below the folder `prefix` names, or at the top of the store without one, through a read link the server signs for itself and never shows. The page MUST link each deeper folder to its own listing, show each file with its size and BLAKE3 hash, link each folder above, and link the next page, when there is one, with the storage marker as the `page` query parameter.

@@ -444,7 +444,18 @@ children (
             {
                 id web.browse
                 title "Browse the stores a user may read"
+                implements {
+                    main ([spec:blobby:req:web.browse] [spec:blobby:req:storage.blobs.list-level])
+                }
                 deps (web.login api.links storage.blobs)
+                log (
+                    {
+                        at 2026-12-10T12:43:41.870808Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

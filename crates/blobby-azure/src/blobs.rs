@@ -55,6 +55,16 @@ pub struct BlobInfo {
     pub blake3: Option<Blake3Hash>,
 }
 
+/// One page of what lies directly below a prefix: blobs, deeper prefixes, and where the next
+/// page starts.
+// [spec:blobby:req:storage.blobs.list-level]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Level {
+    pub blobs: Vec<BlobInfo>,
+    pub prefixes: Vec<String>,
+    pub next_marker: Option<String>,
+}
+
 /// What `Blobs::download` received: `verified` says the blob's metadata confirmed the hash.
 // [spec:blobby:def:storage.blobs]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,15 +119,14 @@ fn block_list(blocks: u64) -> String {
     body
 }
 
-/// One page of a listing, and the marker of the next page, if there is one.
 // [spec:blobby:req:storage.blobs.list]
-fn parse_listing(xml: &str) -> Result<(Vec<BlobInfo>, Option<String>), BlobError> {
+// [spec:blobby:req:storage.blobs.list-level]
+fn parse_listing(xml: &str) -> Result<Level, BlobError> {
     let mut reader = Reader::from_str(xml);
     let mut path: Vec<String> = Vec::new();
     let mut text = String::new();
-    let mut blobs = Vec::new();
+    let mut level = Level::default();
     let mut current: Option<(String, Option<u64>, Option<Blake3Hash>)> = None;
-    let mut next_marker = None;
     loop {
         match reader.read_event().map_err(|_| BlobError::Listing)? {
             Event::Start(element) => {
@@ -155,14 +164,17 @@ fn parse_listing(xml: &str) -> Result<(Vec<BlobInfo>, Option<String>), BlobError
                     }
                     (_, "Blob", Some(_)) => {
                         let (name, size, blake3) = current.take().expect("matched Some");
-                        blobs.push(BlobInfo {
+                        level.blobs.push(BlobInfo {
                             name,
                             size: size.ok_or(BlobError::Listing)?,
                             blake3,
                         });
                     }
+                    (Some("BlobPrefix"), "Name", _) => {
+                        level.prefixes.push(std::mem::take(&mut text));
+                    }
                     (Some("EnumerationResults"), "NextMarker", _) if !text.is_empty() => {
-                        next_marker = Some(std::mem::take(&mut text));
+                        level.next_marker = Some(std::mem::take(&mut text));
                     }
                     _ => {}
                 }
@@ -172,7 +184,7 @@ fn parse_listing(xml: &str) -> Result<(Vec<BlobInfo>, Option<String>), BlobError
             _ => {}
         }
     }
-    Ok((blobs, next_marker))
+    Ok(level)
 }
 
 // [spec:blobby:def:storage.blobs]
@@ -221,38 +233,66 @@ impl Blobs {
     }
 
     // [spec:blobby:req:storage.blobs.list]
+    // [spec:blobby:req:storage.blobs.list-level]
+    async fn list_page(
+        &self,
+        link: &Url,
+        prefix: Option<&str>,
+        delimited: bool,
+        marker: Option<&str>,
+    ) -> Result<Level, BlobError> {
+        let mut url = link.clone();
+        {
+            let mut query = url.query_pairs_mut();
+            query
+                .append_pair("restype", "container")
+                .append_pair("comp", "list")
+                .append_pair("include", "metadata");
+            if delimited {
+                query.append_pair("delimiter", "/");
+            }
+            if let Some(prefix) = prefix {
+                query.append_pair("prefix", prefix);
+            }
+            if let Some(page_size) = self.page_size {
+                query.append_pair("maxresults", &page_size.to_string());
+            }
+            if let Some(marker) = marker {
+                query.append_pair("marker", marker);
+            }
+        }
+        let response = self.request(reqwest::Method::GET, url).send().await?;
+        if response.status() != StatusCode::OK {
+            return Err(refused(&response, "listing the store".to_owned()));
+        }
+        parse_listing(&response.text().await?)
+    }
+
+    // [spec:blobby:req:storage.blobs.list]
     pub async fn list(&self, link: &Url, prefix: Option<&str>) -> Result<Vec<BlobInfo>, BlobError> {
         let mut blobs = Vec::new();
         let mut marker: Option<String> = None;
         loop {
-            let mut url = link.clone();
-            {
-                let mut query = url.query_pairs_mut();
-                query
-                    .append_pair("restype", "container")
-                    .append_pair("comp", "list")
-                    .append_pair("include", "metadata");
-                if let Some(prefix) = prefix {
-                    query.append_pair("prefix", prefix);
-                }
-                if let Some(page_size) = self.page_size {
-                    query.append_pair("maxresults", &page_size.to_string());
-                }
-                if let Some(marker) = &marker {
-                    query.append_pair("marker", marker);
-                }
-            }
-            let response = self.request(reqwest::Method::GET, url).send().await?;
-            if response.status() != StatusCode::OK {
-                return Err(refused(&response, "listing the store".to_owned()));
-            }
-            let (page, next) = parse_listing(&response.text().await?)?;
-            blobs.extend(page);
-            match next {
+            let page = self
+                .list_page(link, prefix, false, marker.as_deref())
+                .await?;
+            blobs.extend(page.blobs);
+            match page.next_marker {
                 Some(next) => marker = Some(next),
                 None => return Ok(blobs),
             }
         }
+    }
+
+    // [spec:blobby:req:storage.blobs.list-level]
+    pub async fn list_level(
+        &self,
+        link: &Url,
+        prefix: &str,
+        marker: Option<&str>,
+    ) -> Result<Level, BlobError> {
+        let prefix = (!prefix.is_empty()).then_some(prefix);
+        self.list_page(link, prefix, true, marker).await
     }
 
     /// The blob at `path`, or `None` when there is none.
@@ -501,6 +541,7 @@ mod tests {
     }
 
     // [spec:blobby:req:storage.blobs.list/test]
+    // [spec:blobby:req:storage.blobs.list-level/test]
     #[test]
     fn listings_parse_names_sizes_hashes_and_markers() {
         let xml = format!(
@@ -510,12 +551,18 @@ mod tests {
     <Blob><Name>takes/A&amp;B.wav</Name><Properties><Content-Length>42</Content-Length></Properties><Metadata><blake3>{HASH}</blake3></Metadata></Blob>
     <Blob><Name>notes.txt</Name><Properties><Content-Length>0</Content-Length></Properties><Metadata><blake3>not-a-hash</blake3></Metadata></Blob>
     <Blob><Name>&#269;&#225;llin.wav</Name><Properties><Content-Length>7</Content-Length></Properties><Metadata /></Blob>
+    <BlobPrefix><Name>takes/2026/</Name></BlobPrefix>
   </Blobs>
   <NextMarker>page-2</NextMarker>
 </EnumerationResults>"#
         );
-        let (blobs, next) = parse_listing(&xml).unwrap();
-        assert_eq!(next.as_deref(), Some("page-2"));
+        let Level {
+            blobs,
+            prefixes,
+            next_marker,
+        } = parse_listing(&xml).unwrap();
+        assert_eq!(next_marker.as_deref(), Some("page-2"));
+        assert_eq!(prefixes, ["takes/2026/"]);
         assert_eq!(blobs.len(), 3);
         assert_eq!(blobs[0].name, "takes/A&B.wav");
         assert_eq!(blobs[0].size, 42);
@@ -524,7 +571,7 @@ mod tests {
         assert_eq!(blobs[2].name, "čállin.wav");
 
         let last = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>";
-        assert_eq!(parse_listing(last).unwrap(), (Vec::new(), None));
+        assert_eq!(parse_listing(last).unwrap(), Level::default());
         assert!(parse_listing("<EnumerationResults><Blobs><Blob><Name>x</Name></Blob></Blobs></EnumerationResults>").is_err());
     }
 

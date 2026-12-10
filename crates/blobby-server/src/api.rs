@@ -25,7 +25,7 @@ use crate::{
 };
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
-const OWN_LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
+pub(crate) const OWN_LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
 
 pub(crate) type Session = trapezia::session::postgres::Session<SessionData>;
 
@@ -112,10 +112,12 @@ impl<V: TokenVerifier, M: MembershipSource> AppState<V, M> {
         let raw = request.raw_path_param("store").unwrap_or_default();
         let name = blobby_core::StoreName::parse(raw)
             .map_err(|error| failure(ErrorCode::BadRequest, error.to_string()))?;
-        self.stores
-            .iter()
-            .find(|store| store.name == name)
+        self.configured(&name)
             .ok_or_else(|| failure(ErrorCode::NotFound, format!("there is no store {name}")))
+    }
+
+    pub(crate) fn configured(&self, name: &blobby_core::StoreName) -> Option<&StoreConfig> {
+        self.stores.iter().find(|store| &store.name == name)
     }
 
     async fn permissions(

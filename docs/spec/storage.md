@@ -43,6 +43,9 @@ Every store is an Azure Blob container in one storage account. The server holds 
 > [spec:blobby:req:storage.blobs.list]
 > `Blobs::list(link, prefix)` MUST list every blob whose name starts with `prefix`, asking with `include=metadata` and following `NextMarker` until there is none, and MUST return each blob's name, size, and `blake3` metadata. Metadata that is not a valid `Blake3Hash` counts as absent.
 
+> [spec:blobby:req:storage.blobs.list-level]
+> `Blobs::list_level(link, prefix, marker)` MUST list one page of what lies directly below `prefix`, asking with `delimiter=/` and `include=metadata`, starting at `marker` when there is one. It MUST return the page's blobs as `list` does, the deeper prefixes, each ending in `/`, and the page's `NextMarker`, if there is one.
+
 > [spec:blobby:req:storage.blobs.upload]
 > `Blobs::upload_file(upload_link, path, file, blake3)` MUST send a file of at most one block, 8 MiB by default, in one Put Blob request, and a larger file as blocks of that size, with at most 4 in flight, whose IDs all have the same length, committed with one Put Block List request. Each request that creates the blob MUST carry `If-None-Match: *`, the hash as `x-ms-meta-blake3`, and a content type chosen from the path's extension. When a blob already has that path, the upload MUST fail with `BlobError::Exists` and leave the blob as it was. A file needing more than 50,000 blocks MUST fail with `BlobError::TooLarge` before anything is sent.
 

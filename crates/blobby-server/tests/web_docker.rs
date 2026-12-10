@@ -2,6 +2,7 @@ mod support;
 
 use std::{collections::HashMap, sync::Mutex};
 
+use blobby_core::{Blake3Hash, BlobPath};
 use poem::{
     Response,
     http::{Method, StatusCode, header},
@@ -304,4 +305,102 @@ async fn signing_out_ends_the_session() {
         .call(Method::GET, "/api/v1/stores", Some(&bearer), None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the session ended");
+}
+
+/// The `href` of the first link whose text is `text`, unescaped.
+fn link_to(body: &str, text: &str) -> Option<String> {
+    let text_at = body.find(&format!(">{text}</a>"))?;
+    let start = body[..text_at].rfind("href=\"")? + "href=\"".len();
+    let end = start + body[start..].find('"')?;
+    Some(body[start..end].replace("&amp;", "&"))
+}
+
+// [spec:blobby:req:web.browse/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn stores_are_browsed_a_folder_at_a_time() {
+    let blobby = blobby().await;
+    for (path, contents) in [
+        ("a.wav", &b"RIFF"[..]),
+        ("b.wav", b"RIFF"),
+        ("notes.txt", b"notes"),
+        ("takes/two.wav", &[0; 3000][..]),
+        ("takes/2026/one.wav", b"RIFF"),
+    ] {
+        blobby.put(&BlobPath::parse(path).unwrap(), contents).await;
+    }
+    let browser = Browser::default();
+    let page = browser.get(&blobby, "/stores/sme?prefix=takes").await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        page.location.as_deref(),
+        Some("/auth/github?return_to=%2Fstores%2Fsme%3Fprefix%3Dtakes")
+    );
+
+    let user = github_user();
+    browser.sign_in(&blobby, &user).await;
+    let top = browser.get(&blobby, "/stores/sme").await;
+    assert_eq!(top.status, StatusCode::OK, "{}", top.body);
+    assert!(top.body.contains("<title>sme · blobby</title>"));
+    for name in ["a.wav", "b.wav", "notes.txt"] {
+        assert!(
+            top.body.contains(&format!("<td>{name}</td>")),
+            "{}",
+            top.body
+        );
+    }
+    let notes_hash = Blake3Hash::of_reader(&b"notes"[..]).unwrap().to_string();
+    assert!(top.body.contains(&format!(r#"title="{notes_hash}""#)));
+    assert!(top.body.contains(r#"title="5 bytes">5 B<"#), "{}", top.body);
+    assert!(
+        !top.body.contains("takes/"),
+        "the next page holds the folder"
+    );
+
+    let more = link_to(&top.body, "More files").unwrap();
+    assert!(more.starts_with("/stores/sme?page="), "{more}");
+    let rest = browser.get(&blobby, &more).await;
+    assert_eq!(rest.status, StatusCode::OK);
+    assert!(!rest.body.contains("a.wav"));
+    assert!(link_to(&rest.body, "More files").is_none());
+    let takes = link_to(&rest.body, "takes/").unwrap();
+    assert_eq!(takes, "/stores/sme?prefix=takes");
+
+    let folder = browser.get(&blobby, &takes).await;
+    assert_eq!(folder.status, StatusCode::OK);
+    assert!(folder.body.contains("<title>takes in sme · blobby</title>"));
+    assert_eq!(link_to(&folder.body, "sme").as_deref(), Some("/stores/sme"));
+    assert_eq!(
+        link_to(&folder.body, "2026/").as_deref(),
+        Some("/stores/sme?prefix=takes%2F2026")
+    );
+    assert!(folder.body.contains("<td>two.wav</td>"));
+    assert!(folder.body.contains(">2.9 KiB<"), "{}", folder.body);
+
+    let deeper = browser
+        .get(&blobby, "/stores/sme?prefix=takes%2F2026")
+        .await;
+    assert!(deeper.body.contains("<td>one.wav</td>"));
+    assert_eq!(
+        link_to(&deeper.body, "takes").as_deref(),
+        Some("/stores/sme?prefix=takes")
+    );
+    let empty = browser.get(&blobby, "/stores/sme?prefix=nothing").await;
+    assert!(empty.body.contains("Nothing is stored here."));
+
+    for (path, status) in [
+        ("/stores/smj", StatusCode::FORBIDDEN),
+        ("/stores/sma", StatusCode::NOT_FOUND),
+        ("/stores/NOT-A-STORE", StatusCode::NOT_FOUND),
+        ("/stores/sme?prefix=..%2Fescape", StatusCode::BAD_REQUEST),
+    ] {
+        let page = browser.get(&blobby, path).await;
+        assert_eq!(page.status, status, "{path}");
+        assert!(page.body.starts_with("<!DOCTYPE html>"), "{path}");
+    }
+    let shown = [&top.body, &rest.body, &folder.body, &deeper.body];
+    assert!(
+        shown.iter().all(|body| !body.contains("sig=")),
+        "no link is shown"
+    );
 }

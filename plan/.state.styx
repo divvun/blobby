@@ -50,6 +50,7 @@ rule_versions (
     {id storage.blobs.delete, version 0}
     {id storage.blobs.download, version 0}
     {id storage.blobs.list, version 0}
+    {id storage.blobs.list-level, version 0}
     {id storage.blobs.upload, version 0}
     {id storage.container-name, version 0}
     {id storage.sas.container-creation, version 0}
@@ -58,6 +59,7 @@ rule_versions (
     {id storage.sas.signature, version 0}
     {id storage.sas.upload-link, version 0}
     {id web, version 0}
+    {id web.browse, version 0}
     {id web.home, version 0}
     {id web.login.finish, version 0}
     {id web.login.start, version 0}
@@ -310,6 +312,16 @@ impl_evidence (
         {id storage.sas.permissions, version 1}
         {id storage.sas.signature, version 0}
         {id storage.sas.upload-link, version 0}
+    )}
+    {id web.browse, covered_rules (
+        storage.blobs.list-level
+        web.browse
+    ), covered_claims (
+        {impl_name main, rule storage.blobs.list-level}
+        {impl_name main, rule web.browse}
+    ), rule_versions_seen (
+        {id storage.blobs.list-level, version 0}
+        {id web.browse, version 0}
     )}
     {id web.login, covered_rules (
         web

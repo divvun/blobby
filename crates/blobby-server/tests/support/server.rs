@@ -29,6 +29,9 @@ pub const PUBLIC_URL: &str = "https://blobby.test/";
 
 pub const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
 
+/// Listing pages this small make paging show with a handful of files.
+pub const PAGE_SIZE: u32 = 3;
+
 /// The whole server over fresh `sme` and `smj` containers, with fakes for GitHub.
 pub struct Blobby {
     pub client: TestClient<BoxEndpoint<'static, Response>>,
@@ -84,7 +87,7 @@ pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
             github_client_id: "Iv1.blobby-test".to_owned(),
             github_url: Url::parse("https://github.com/").unwrap(),
         },
-        blobs: Blobs::default(),
+        blobs: Blobs::default().with_page_size(PAGE_SIZE),
         public_url: Url::parse(PUBLIC_URL).unwrap(),
     });
     Blobby {
