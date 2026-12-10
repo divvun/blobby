@@ -29,6 +29,24 @@ on macOS), or in `BLOBBY_CONFIG_DIR` when that is set. `blobby logout` ends it.
 
 The server's GitHub App must have **Enable Device Flow** turned on in its settings.
 
+## Reading a store with other tools
+
+`blobby token <store>` prints a link that reads the whole store until it expires, after the
+server's `link_lifetime_minutes`. Anyone holding the link can read the store, so keep it out of
+shell history, logs, and git.
+
+```sh
+azcopy copy "$(blobby token sme)" ./sme --recursive
+rclone copy "$(blobby token sme --format rclone)" ./sme
+dvc remote add sme azure://speech-sme
+dvc remote modify --local sme connection_string "$(blobby token sme --format connection-string)"
+```
+
+`--format rclone` prints an rclone remote naming the store's container, and
+`--format connection-string` an Azure connection string, which DVC's `azure://<container>`
+remotes accept. The links only read: uploads go through `blobby upload`, which never replaces a
+stored file.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)

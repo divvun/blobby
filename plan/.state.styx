@@ -17,6 +17,7 @@ rule_versions (
     {id cli.logout, version 0}
     {id cli.server, version 0}
     {id cli.session.file, version 0}
+    {id cli.token, version 0}
     {id config, version 0}
     {id config.secrets, version 0}
     {id config.validation, version 0}
@@ -196,6 +197,13 @@ impl_evidence (
         {id cli.logout, version 0}
         {id cli.server, version 0}
         {id cli.session.file, version 0}
+    )}
+    {id cli.token, covered_rules (
+        cli.token
+    ), covered_claims (
+        {impl_name main, rule cli.token}
+    ), rule_versions_seen (
+        {id cli.token, version 0}
     )}
     {id core.api, covered_rules (
         api

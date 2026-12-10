@@ -356,7 +356,18 @@ children (
             {
                 id cli.token
                 title "Print a store link for azcopy, rclone, or DVC"
+                implements {
+                    main ([spec:blobby:req:cli.token])
+                }
                 deps (cli.login api.links)
+                log (
+                    {
+                        at 2026-12-10T12:35:45.034294Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

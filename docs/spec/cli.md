@@ -23,3 +23,8 @@
 
 > [spec:blobby:req:cli.logout]
 > `blobby logout` MUST end the session at `DELETE api/v1/session`, then remove the session file. It MUST remove the file as well when the server answers `Unauthorized`, since the session has already ended, and when the server cannot be reached, saying that the session stays valid on the server until it expires.
+
+## Store links
+
+> [spec:blobby:req:cli.token]
+> `blobby token <store>` MUST ask the server for a read link to the store at `POST api/v1/stores/<store>/links` and print it alone on one line of standard output, which carries nothing else, and say when it expires on standard error. `--format` chooses the form: `url`, the default, is the signed container URL, as azcopy takes it; `rclone` is an rclone remote, `:azureblob,sas_url='<url>':<container>`; and `connection-string` is `BlobEndpoint=<the URL without its container and query>;SharedAccessSignature=<the URL's query>`, as DVC's `connection_string` takes it.

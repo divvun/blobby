@@ -1,5 +1,8 @@
-use blobby_core::api::{
-    ApiError, Endpoints, ErrorCode, ServerInfo, SessionRequest, SessionResponse,
+use blobby_core::{
+    StoreName,
+    api::{
+        ApiError, Endpoints, ErrorCode, LinkResponse, ServerInfo, SessionRequest, SessionResponse,
+    },
 };
 use reqwest::{RequestBuilder, StatusCode};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -96,5 +99,10 @@ impl Client {
         self.send(self.http.delete(self.endpoints.session()))
             .await
             .map(drop)
+    }
+
+    // [spec:blobby:req:cli.token]
+    pub async fn read_link(&self, store: &StoreName) -> Result<LinkResponse, ClientError> {
+        self.json(self.http.post(self.endpoints.links(store))).await
     }
 }

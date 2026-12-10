@@ -30,6 +30,7 @@ trapezia = { workspace = true, features = ["github", "poem"] }
 url.workspace = true
 
 [dev-dependencies]
+blobby-cli.workspace = true
 poem = { workspace = true, features = ["test"] }
 tempfile.workspace = true
 uuid = { version = "1.29.0", features = ["v4"] }

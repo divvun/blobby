@@ -1,6 +1,12 @@
 use std::{error::Error as _, io, process::ExitCode};
 
-use blobby_cli::{CliError, login, logout, session::SessionStore};
+use blobby_cli::{
+    CliError, login, logout,
+    session::SessionStore,
+    signed_in,
+    store::{self, LinkFormat},
+};
+use blobby_core::StoreName;
 use clap::{Parser, Subcommand};
 use url::Url;
 
@@ -22,6 +28,13 @@ enum Command {
     Login,
     /// End the session and forget it on this computer
     Logout,
+    /// Print a link that reads a store, for azcopy, rclone, or DVC
+    Token {
+        store: StoreName,
+        /// How to print the link
+        #[arg(long, value_enum, default_value_t)]
+        format: LinkFormat,
+    },
 }
 
 async fn run(args: Args) -> Result<(), CliError> {
@@ -36,6 +49,10 @@ async fn run(args: Args) -> Result<(), CliError> {
             .await
             .map(drop),
         Command::Logout => logout(&http, &sessions, args.server, &mut out).await,
+        Command::Token { store, format } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            store::token(&signed_in, &store, format, &mut io::stdout(), &mut out).await
+        }
     }
 }
 

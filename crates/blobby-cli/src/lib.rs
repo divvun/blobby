@@ -3,6 +3,7 @@
 pub mod client;
 pub mod device;
 pub mod session;
+pub mod store;
 
 use std::io::Write;
 
@@ -32,6 +33,8 @@ pub enum CliError {
     Client(#[from] ClientError),
     #[error("could not write to the terminal: {0}")]
     Output(#[from] std::io::Error),
+    #[error("the blobby server sent a link that names no container")]
+    NoContainer,
 }
 
 fn public(url: Url) -> Result<Url, CliError> {
@@ -65,6 +68,25 @@ pub fn session_for(sessions: &SessionStore, asked: Option<Url>) -> Result<Stored
     }
     public(session.server.clone())?;
     Ok(session)
+}
+
+/// The stored session, and a client that calls its server as it.
+pub struct SignedIn {
+    pub session: StoredSession,
+    pub client: Client,
+}
+
+// [spec:blobby:req:cli.server]
+// [spec:blobby:req:cli.session.file]
+pub fn signed_in(
+    http: &reqwest::Client,
+    sessions: &SessionStore,
+    asked: Option<Url>,
+) -> Result<SignedIn, CliError> {
+    let session = session_for(sessions, asked)?;
+    let client =
+        Client::new(http.clone(), session.server.clone()).with_session(session.token.clone());
+    Ok(SignedIn { session, client })
 }
 
 // [spec:blobby:req:cli.login.device]
@@ -110,8 +132,8 @@ pub async fn logout(
     asked: Option<Url>,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
-    let session = match session_for(sessions, asked) {
-        Ok(session) => session,
+    let SignedIn { session, client } = match signed_in(http, sessions, asked) {
+        Ok(signed_in) => signed_in,
         Err(CliError::Session(SessionError::NotSignedIn)) => {
             writeln!(out, "You are not signed in")?;
             return Ok(());
@@ -123,11 +145,7 @@ pub async fn logout(
         }
         Err(error) => return Err(error),
     };
-    let ended = Client::new(http.clone(), session.server.clone())
-        .with_session(session.token.clone())
-        .sign_out()
-        .await;
-    match ended {
+    match client.sign_out().await {
         Ok(()) => {}
         Err(error) if error.code() == Some(ErrorCode::Unauthorized) => {}
         Err(ClientError::Http(error)) => {

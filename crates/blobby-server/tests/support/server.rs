@@ -13,9 +13,10 @@ use blobby_server::{
 use jiff::{SignedDuration, Timestamp};
 use pgorm::Connection as _;
 use poem::{
-    EndpointExt as _, Response,
+    EndpointExt as _, Response, Server,
     endpoint::BoxEndpoint,
     http::{Method, StatusCode},
+    listener::{Acceptor as _, Listener as _, TcpListener},
     test::TestClient,
 };
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ pub const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
 /// The whole server over fresh `sme` and `smj` containers, with fakes for GitHub.
 pub struct Blobby {
     pub client: TestClient<BoxEndpoint<'static, Response>>,
+    state: Arc<AppState<FakeVerifier, FakeTeams>>,
     pub verifier: FakeVerifier,
     pub teams: FakeTeams,
     pub pool: pgorm::DatabasePool,
@@ -86,7 +88,8 @@ pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
         public_url: Url::parse(PUBLIC_URL).unwrap(),
     });
     Blobby {
-        client: TestClient::new(server::app(state).boxed()),
+        client: TestClient::new(server::app(state.clone()).boxed()),
+        state,
         verifier,
         teams,
         pool,
@@ -100,6 +103,17 @@ pub async fn blobby() -> Blobby {
 }
 
 impl Blobby {
+    /// Serves the same server on a loopback port, for clients that need a real address.
+    pub async fn listen(&self) -> Url {
+        let acceptor = TcpListener::bind("127.0.0.1:0")
+            .into_acceptor()
+            .await
+            .unwrap();
+        let address = *acceptor.local_addr()[0].as_socket_addr().unwrap();
+        tokio::spawn(Server::new_with_acceptor(acceptor).run(server::app(self.state.clone())));
+        Url::parse(&format!("http://{address}/")).unwrap()
+    }
+
     pub async fn call(
         &self,
         method: Method,
