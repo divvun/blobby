@@ -1,219 +1,21 @@
 mod support;
 
-use std::sync::Arc;
-
-use blobby_azure::{Access, Account, Blobs, ContainerName};
-use blobby_core::{
-    Blake3Hash, BlobPath, StoreName,
-    api::{Endpoints, ServerInfo},
-};
-use blobby_server::{
-    api::{self, AppState},
-    audit::Audit,
-    config::StoreConfig,
-    login::{Login, Sessions},
-    permissions::TeamPermissions,
-    startup::{self, StartupError},
-};
+use blobby_azure::{Access, Blobs};
+use blobby_core::{Blake3Hash, BlobPath, StoreName, api::Endpoints};
+use blobby_server::startup::{self, StartupError};
 use jiff::{SignedDuration, Timestamp};
 use pgorm::Connection as _;
-use poem::{
-    Endpoint, Response,
-    http::{Method, StatusCode},
-    test::TestClient,
-};
+use poem::http::{Method, StatusCode};
 use serde_json::{Value, json};
-use support::{FakeTeams, FakeVerifier, github_user};
+use support::{
+    github_user,
+    server::{LINK_LIFETIME, blobby, blobby_auditing_to, row, store},
+};
 use trapezia::{
-    github::GitHubUser,
     user::{NewUser, PgUsers, UserStore as _},
     username::ascii::AsciiUsername,
 };
 use url::Url;
-
-const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
-
-struct Api<E> {
-    client: TestClient<E>,
-    verifier: FakeVerifier,
-    teams: FakeTeams,
-    pool: pgorm::DatabasePool,
-    account: Account,
-    sme: ContainerName,
-}
-
-fn store(name: &str, container: &ContainerName) -> StoreConfig {
-    StoreConfig {
-        name: StoreName::parse(name).unwrap(),
-        container: container.clone(),
-        team: format!("speech-{name}"),
-    }
-}
-
-/// The API over fresh `sme` and `smj` containers, writing its audit rows through `audit`.
-async fn api_auditing_to(audit: pgorm::DatabasePool) -> Api<impl Endpoint<Output = Response>> {
-    let pool = support::pool();
-    let account = support::azurite(support::AZURITE_KEY);
-    let sme = support::container("api-sme");
-    let stores = vec![
-        store("sme", &sme),
-        store("smj", &support::container("api-smj")),
-    ];
-    startup::ensure_containers(&account, &stores).await.unwrap();
-    let verifier = FakeVerifier::default();
-    let teams = FakeTeams::default();
-    let permissions = Arc::new(TeamPermissions::new(
-        teams.clone(),
-        "giellalt".to_owned(),
-        "speech-admins".to_owned(),
-        stores.clone(),
-    ));
-    let sessions = Arc::new(Sessions::new(pool.clone(), "sessions"));
-    let state = Arc::new(AppState {
-        login: Login::new(
-            verifier.clone(),
-            permissions.clone(),
-            pool.clone(),
-            sessions.clone(),
-        ),
-        permissions,
-        sessions,
-        account,
-        stores,
-        link_lifetime: LINK_LIFETIME,
-        audit: Audit::new(audit),
-        info: ServerInfo {
-            github_client_id: "Iv1.blobby-test".to_owned(),
-            github_url: Url::parse("https://github.com/").unwrap(),
-        },
-        blobs: Blobs::default(),
-    });
-    Api {
-        client: TestClient::new(api::routes(state)),
-        verifier,
-        teams,
-        pool,
-        account: support::azurite(support::AZURITE_KEY),
-        sme,
-    }
-}
-
-async fn api() -> Api<impl Endpoint<Output = Response>> {
-    api_auditing_to(support::pool()).await
-}
-
-impl<E: Endpoint<Output = Response>> Api<E> {
-    async fn call(
-        &self,
-        method: Method,
-        path: &str,
-        session: Option<&str>,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let mut request = self.client.request(method, path);
-        if let Some(token) = session {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        if let Some(body) = body {
-            request = request.body_json(&body);
-        }
-        let response = request.send().await.0;
-        let status = response.status();
-        let bytes = response.into_body().into_vec().await.unwrap();
-        let value = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).unwrap()
-        };
-        (status, value)
-    }
-
-    async fn sign_in(&self, token: &str) -> (StatusCode, Value) {
-        self.call(
-            Method::POST,
-            "/api/v1/session",
-            None,
-            Some(json!({ "github_token": token })),
-        )
-        .await
-    }
-
-    /// Signs `user` in as a member of the `sme` team, answering their session token.
-    async fn member_session(&self, user: &GitHubUser) -> String {
-        self.session_in("speech-sme", user).await
-    }
-
-    async fn session_in(&self, team: &str, user: &GitHubUser) -> String {
-        self.teams.join(team, &user.login);
-        let token = format!("token-{}", user.login);
-        self.verifier.issue(&token, user);
-        let (status, body) = self.sign_in(&token).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        body["token"].as_str().unwrap().to_owned()
-    }
-
-    /// Stores `contents` at `path` in `sme`, bypassing the API.
-    async fn put(&self, path: &BlobPath, contents: &[u8]) {
-        let link = self
-            .account
-            .upload_link(&self.sme, path, Timestamp::now() + LINK_LIFETIME)
-            .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("blob");
-        std::fs::write(&file, contents).unwrap();
-        Blobs::default()
-            .upload_file(
-                link.url(),
-                path,
-                &file,
-                Blake3Hash::of_reader(contents).unwrap(),
-            )
-            .await
-            .unwrap();
-    }
-
-    async fn holds(&self, path: &BlobPath) -> bool {
-        let read = self
-            .account
-            .container_link(&self.sme, Access::Read, Timestamp::now() + LINK_LIFETIME)
-            .unwrap();
-        Blobs::default()
-            .properties(read.url(), path)
-            .await
-            .unwrap()
-            .is_some()
-    }
-
-    async fn delete(&self, session: &str, store: &str, path: &str) -> (StatusCode, Value) {
-        let path = format!("/api/v1/stores/{store}/files/{path}");
-        self.call(Method::DELETE, &path, Some(session), None).await
-    }
-
-    async fn audited(&self, login: &str) -> Vec<(String, Option<String>, Option<String>)> {
-        let conn = self.pool.get().await.unwrap();
-        conn.query_all(
-            "SELECT action, store, path FROM audit_events WHERE github_login = $1 ORDER BY id",
-            &[&login],
-        )
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| (row.get(0), row.get(1), row.get(2)))
-        .collect()
-    }
-}
-
-fn row(
-    action: &str,
-    store: Option<&str>,
-    path: Option<&str>,
-) -> (String, Option<String>, Option<String>) {
-    (
-        action.to_owned(),
-        store.map(str::to_owned),
-        path.map(str::to_owned),
-    )
-}
 
 fn link(body: &Value) -> (Url, Timestamp) {
     (
@@ -237,7 +39,7 @@ fn lasts_the_link_lifetime(expires_at: Timestamp) {
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn sessions_are_exchanged_audited_and_ended() {
-    let api = api().await;
+    let api = blobby().await;
     let (status, info) = api.call(Method::GET, "/api/v1/info", None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(info["github_client_id"], "Iv1.blobby-test");
@@ -302,7 +104,7 @@ async fn sessions_are_exchanged_audited_and_ended() {
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn routes_need_a_session_except_info_and_login() {
-    let api = api().await;
+    let api = blobby().await;
     let unknown = format!("trapezia_session.v1.{}", uuid::Uuid::new_v4());
     for session in [None, Some("not-a-session-token"), Some(unknown.as_str())] {
         for (method, path, body) in [
@@ -332,7 +134,7 @@ async fn routes_need_a_session_except_info_and_login() {
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn read_links_follow_permissions_and_are_audited() {
-    let api = api().await;
+    let api = blobby().await;
     let user = github_user();
     let session = api.member_session(&user).await;
 
@@ -379,7 +181,7 @@ async fn read_links_follow_permissions_and_are_audited() {
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn upload_links_are_refused_for_taken_paths() {
-    let api = api().await;
+    let api = blobby().await;
     let user = github_user();
     let session = api.member_session(&user).await;
     let asked = json!({ "path": "takes/one.wav" });
@@ -457,7 +259,7 @@ async fn upload_links_are_refused_for_taken_paths() {
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn only_administrators_delete_and_deletions_are_audited() {
-    let api = api().await;
+    let api = blobby().await;
     let path = BlobPath::parse("čállin/take #1?.wav").unwrap();
     api.put(&path, b"RIFF a take").await;
     let encoded = Endpoints::new(Url::parse("http://blobby.test/").unwrap())
@@ -503,9 +305,9 @@ async fn only_administrators_delete_and_deletions_are_audited() {
 #[ignore = "run with scripts/test_docker.sh"]
 async fn unwritable_audit_withholds_links_sessions_and_deletes() {
     let user = github_user();
-    let session = api().await.member_session(&user).await;
+    let session = blobby().await.member_session(&user).await;
     let unreachable = pgorm::connect("postgresql://blobby@127.0.0.1:1/blobby".parse().unwrap());
-    let api = api_auditing_to(unreachable).await;
+    let api = blobby_auditing_to(unreachable).await;
     api.teams.join("speech-admins", &user.login);
     api.verifier.issue("member", &user);
 

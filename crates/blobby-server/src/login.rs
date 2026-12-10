@@ -9,17 +9,18 @@ use trapezia::{
     appauth::Clock,
     github::{
         Error as GitHubError, GitHubIdentityStore as _, GitHubOAuth, GitHubUser, GitHubUserId,
-        IdentityError, LoginFlowStore, PgGitHubIdentities,
+        IdentityError, LoginBinding, LoginFlowStore, PgGitHubIdentities,
     },
     session::{PgSessions, SessionBackend as _, SessionId},
     user::{PgUsers, UserId},
     username::ascii::AsciiUsername,
     web::session::SessionToken,
 };
+use url::Url;
 
 use crate::permissions::{MembershipSource, TeamPermissions};
 
-const SESSION_LIFETIME: Duration = Duration::days(30);
+pub const SESSION_LIFETIME: Duration = Duration::days(30);
 
 /// What a session remembers about who signed in.
 // [spec:blobby:def:login]
@@ -73,9 +74,61 @@ where
     }
 }
 
+/// GitHub's login for browsers, which redirects to GitHub and back with a code.
+// [spec:blobby:def:web]
+pub trait BrowserLogin: Send + Sync {
+    /// The GitHub address to send the browser to, for a login bound to `binding`.
+    fn start(
+        &self,
+        binding: &LoginBinding,
+        context: Option<String>,
+    ) -> impl Future<Output = Result<Url, LoginError>> + Send;
+
+    /// The GitHub user the login was for, and the context it started with.
+    fn finish(
+        &self,
+        state: &str,
+        code: &str,
+        binding: &LoginBinding,
+    ) -> impl Future<Output = Result<(GitHubUser, Option<String>), LoginError>> + Send;
+}
+
+// [spec:blobby:def:web]
+// [spec:blobby:req:web.login.start]
+// [spec:blobby:req:web.login.finish]
+impl<S, C> BrowserLogin for GitHubOAuth<S, C>
+where
+    S: LoginFlowStore,
+    C: Clock,
+{
+    async fn start(
+        &self,
+        binding: &LoginBinding,
+        context: Option<String>,
+    ) -> Result<Url, LoginError> {
+        self.start_login(binding, context)
+            .await
+            .map(|start| start.authorize_url)
+            .map_err(unavailable)
+    }
+
+    async fn finish(
+        &self,
+        state: &str,
+        code: &str,
+        binding: &LoginBinding,
+    ) -> Result<(GitHubUser, Option<String>), LoginError> {
+        match self.finish_login(state, code, binding).await {
+            Ok(login) => Ok((login.user, login.context)),
+            Err(GitHubError::LoginFailed) => Err(LoginError::InvalidToken),
+            Err(error) => Err(unavailable(error)),
+        }
+    }
+}
+
 // [spec:blobby:def:login]
 pub struct Login<V, M> {
-    verifier: V,
+    pub(crate) verifier: V,
     permissions: Arc<TeamPermissions<M>>,
     users: PgUsers<AsciiUsername>,
     identities: PgGitHubIdentities,
@@ -140,6 +193,13 @@ impl<V: TokenVerifier, M: MembershipSource> Login<V, M> {
     // [spec:blobby:req:login.exchange]
     pub async fn exchange(&self, github_token: &str) -> Result<SessionResponse, LoginError> {
         let github_user = self.verifier.verify(github_token).await?;
+        self.sign_in(github_user).await
+    }
+
+    /// A new session for `github_user`, who must be allowed to use some store.
+    // [spec:blobby:req:login.exchange]
+    // [spec:blobby:req:web.login.finish]
+    async fn sign_in(&self, github_user: GitHubUser) -> Result<SessionResponse, LoginError> {
         let stores = self
             .permissions
             .stores(&github_user.login)
@@ -170,6 +230,21 @@ impl<V: TokenVerifier, M: MembershipSource> Login<V, M> {
             login: github_user.login,
             expires_at: to_timestamp(expires_at),
         })
+    }
+
+    /// Finishes a browser login, answering the new session and the context the login began with.
+    // [spec:blobby:req:web.login.finish]
+    pub async fn finish_browser(
+        &self,
+        state: &str,
+        code: &str,
+        binding: &LoginBinding,
+    ) -> Result<(SessionResponse, Option<String>), LoginError>
+    where
+        V: BrowserLogin,
+    {
+        let (github_user, context) = self.verifier.finish(state, code, binding).await?;
+        Ok((self.sign_in(github_user).await?, context))
     }
 
     // [spec:blobby:req:login.logout]

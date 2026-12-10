@@ -4,18 +4,18 @@ use blobby_azure::{Access, Account, Blobs, StoreLink};
 use blobby_core::{
     BlobPath,
     api::{
-        ApiError, ErrorCode, LinkResponse, ServerInfo, SessionRequest, StoreList, UploadRequest,
+        ApiError, ErrorCode, LinkResponse, ServerInfo, SessionRequest, SessionResponse, StoreList,
+        UploadRequest,
     },
 };
 use jiff::{SignedDuration, Timestamp};
-use poem::{
-    Endpoint, EndpointExt as _, Request, Response, Route, delete, get, http::StatusCode, post,
-};
+use poem::{Endpoint, Request, Response, Route, delete, get, http::StatusCode, post};
 use serde::{Serialize, de::DeserializeOwned};
 use trapezia::{
-    session::SessionBackend as _,
-    web::session::{CurrentSession, SessionMiddleware, SessionMiddlewareConfig, SessionToken},
+    session::{SessionBackend as _, SessionId},
+    web::session::{CurrentSession, SessionToken},
 };
+use url::Url;
 
 use crate::{
     audit::{Action, Audit},
@@ -27,7 +27,7 @@ use crate::{
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const OWN_LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(5);
 
-type Session = trapezia::session::postgres::Session<SessionData>;
+pub(crate) type Session = trapezia::session::postgres::Session<SessionData>;
 
 // [spec:blobby:def:http]
 pub struct AppState<V, M> {
@@ -40,6 +40,7 @@ pub struct AppState<V, M> {
     pub audit: Audit,
     pub info: ServerInfo,
     pub blobs: Blobs,
+    pub public_url: Url,
 }
 
 // [spec:blobby:def:http]
@@ -96,7 +97,7 @@ async fn body<T: DeserializeOwned>(request: &mut Request) -> poem::Result<T> {
 }
 
 // [spec:blobby:req:http.auth]
-fn caller(request: &Request) -> poem::Result<Session> {
+pub(crate) fn caller(request: &Request) -> poem::Result<Session> {
     request
         .extensions()
         .get::<CurrentSession<Session>>()
@@ -140,6 +141,21 @@ impl<V: TokenVerifier, M: MembershipSource> AppState<V, M> {
             .record(who, action, store.map(|store| &store.name), path)
             .await
             .map_err(unavailable)
+    }
+
+    /// Writes the audit row for the login that issued `response`, answering its session's id.
+    // [spec:blobby:req:http.audit]
+    // [spec:blobby:req:web.login.finish]
+    pub(crate) async fn record_login(
+        &self,
+        response: &SessionResponse,
+    ) -> Result<SessionId, Box<dyn std::error::Error + Send + Sync>> {
+        let id = SessionToken::parse(&response.token).ok_or("login issued a malformed token")?;
+        let session = self.sessions.session(id, None).await?;
+        self.audit
+            .record(&session.data, Action::Login, None, None)
+            .await?;
+        Ok(id)
     }
 
     fn link_expiry(&self) -> Timestamp {
@@ -204,16 +220,7 @@ async fn sign_in<V: TokenVerifier, M: MembershipSource>(
         }
         Err(error @ LoginError::Unavailable(_)) => return Err(unavailable(error)),
     };
-    let id = SessionToken::parse(&response.token)
-        .ok_or_else(|| unavailable("login issued a malformed token"))?;
-    let session = state
-        .sessions
-        .session(id, None)
-        .await
-        .map_err(unavailable)?;
-    state
-        .audit(&session.data, Action::Login, None, None)
-        .await?;
+    state.record_login(&response).await.map_err(unavailable)?;
     Ok(json(&response))
 }
 
@@ -361,21 +368,14 @@ where
     poem::endpoint::make(move |request| f(state.clone(), request))
 }
 
-/// Every API route, behind trapezia's session middleware reading bearer session tokens.
+/// Every API route. `server::app` puts them behind the session middleware.
 // [spec:blobby:def:http]
 // [spec:blobby:req:http.auth]
-pub fn routes<V, M>(state: Arc<AppState<V, M>>) -> impl Endpoint<Output = Response>
+pub fn routes<V, M>(state: Arc<AppState<V, M>>) -> Route
 where
     V: TokenVerifier + 'static,
     M: MembershipSource + 'static,
 {
-    let sessions = SessionMiddleware::new(
-        state.sessions.clone(),
-        SessionMiddlewareConfig {
-            accept_bearer: true,
-            ..SessionMiddlewareConfig::default()
-        },
-    );
     Route::new()
         .at("/api/v1/info", get(handler(&state, info)))
         .at(
@@ -395,7 +395,6 @@ where
             "/api/v1/stores/:store/files/*path",
             delete(handler(&state, delete_file)),
         )
-        .with(sessions)
 }
 
 #[cfg(test)]

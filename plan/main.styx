@@ -398,8 +398,25 @@ children (
         children (
             {
                 id web.login
-                title "Browser GitHub login with a session cookie"
-                deps (access.login)
+                title "Browser GitHub login and logout with a session cookie, and the home page"
+                implements {
+                    main (
+                        [spec:blobby:def:web]
+                        [spec:blobby:req:web.login.start]
+                        [spec:blobby:req:web.login.finish]
+                        [spec:blobby:req:web.logout]
+                        [spec:blobby:req:web.home]
+                    )
+                }
+                deps (access.login api.links)
+                log (
+                    {
+                        at 2026-12-10T11:01:51.856671Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

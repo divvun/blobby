@@ -3,12 +3,12 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc};
 use blobby_azure::Blobs;
 use blobby_core::api::ServerInfo;
 use blobby_server::{
-    api::{self, AppState},
+    api::AppState,
     audit::Audit,
     config::Config,
     login::{Login, Sessions},
     permissions::TeamPermissions,
-    startup,
+    server, startup,
 };
 use poem::{Server, listener::TcpListener};
 use secrecy::ExposeSecret as _;
@@ -58,11 +58,12 @@ async fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             github_url: github.web,
         },
         blobs: Blobs::default(),
+        public_url: config.public_url,
     });
 
     tracing::info!(listen = %config.listen, "blobby is serving");
     Server::new(TcpListener::bind(config.listen))
-        .run(api::routes(state))
+        .run(server::app(state))
         .await?;
     Ok(())
 }

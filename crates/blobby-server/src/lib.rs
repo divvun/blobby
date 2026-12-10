@@ -5,4 +5,6 @@ pub mod audit;
 pub mod config;
 pub mod login;
 pub mod permissions;
+pub mod server;
 pub mod startup;
+pub mod web;

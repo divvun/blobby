@@ -7,9 +7,13 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64.workspace = true
 blobby-azure.workspace = true
 blobby-core.workspace = true
 chrono.workspace = true
+dioxus.workspace = true
+frosh.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 pgorm.workspace = true
 poem.workspace = true

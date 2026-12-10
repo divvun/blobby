@@ -55,6 +55,11 @@ rule_versions (
     {id storage.sas.permissions, version 1}
     {id storage.sas.signature, version 0}
     {id storage.sas.upload-link, version 0}
+    {id web, version 0}
+    {id web.home, version 0}
+    {id web.login.finish, version 0}
+    {id web.login.start, version 0}
+    {id web.logout, version 0}
 )
 
 derived_priorities (
@@ -289,6 +294,25 @@ impl_evidence (
         {id storage.sas.permissions, version 1}
         {id storage.sas.signature, version 0}
         {id storage.sas.upload-link, version 0}
+    )}
+    {id web.login, covered_rules (
+        web
+        web.home
+        web.login.finish
+        web.login.start
+        web.logout
+    ), covered_claims (
+        {impl_name main, rule web}
+        {impl_name main, rule web.home}
+        {impl_name main, rule web.login.finish}
+        {impl_name main, rule web.login.start}
+        {impl_name main, rule web.logout}
+    ), rule_versions_seen (
+        {id web, version 0}
+        {id web.home, version 0}
+        {id web.login.finish, version 0}
+        {id web.login.start, version 0}
+        {id web.logout, version 0}
     )}
 )
 

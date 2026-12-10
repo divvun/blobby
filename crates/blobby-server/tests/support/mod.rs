@@ -2,6 +2,8 @@
 //! `scripts/test_docker.sh` starts.
 #![allow(dead_code)]
 
+pub mod server;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -12,21 +14,25 @@ use std::{
 
 use blobby_azure::{Account, ContainerName};
 use blobby_server::{
-    login::{LoginError, TokenVerifier},
+    login::{BrowserLogin, LoginError, TokenVerifier},
     permissions::{MembershipSource, PermissionError},
 };
 use jiff::Timestamp;
-use trapezia::github::{GitHubUser, GitHubUserId};
+use trapezia::github::{GitHubUser, GitHubUserId, LoginBinding};
 use url::Url;
 
 pub const AZURITE_ACCOUNT: &str = "devstoreaccount1";
 pub const AZURITE_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
-/// Vouches only for tokens a test issued; `github-is-down` stands for GitHub failing.
+/// A started browser login: the binding it is for, and its context.
+type Flow = (LoginBinding, Option<String>);
+
+/// Vouches only for tokens and codes a test issued; `github-is-down` stands for GitHub failing.
 #[derive(Clone, Default)]
 pub struct FakeVerifier {
     tokens: Arc<Mutex<HashMap<String, GitHubUser>>>,
+    flows: Arc<Mutex<HashMap<String, Flow>>>,
 }
 
 impl FakeVerifier {
@@ -35,6 +41,42 @@ impl FakeVerifier {
             .lock()
             .unwrap()
             .insert(token.to_owned(), user.clone());
+    }
+}
+
+/// Like GitHub, answers an authorize address carrying a fresh `state`, and finishes a login only
+/// once, for the browser that started it, with a code a test issued.
+impl BrowserLogin for FakeVerifier {
+    async fn start(
+        &self,
+        binding: &LoginBinding,
+        context: Option<String>,
+    ) -> Result<Url, LoginError> {
+        let state = uuid::Uuid::new_v4().to_string();
+        self.flows
+            .lock()
+            .unwrap()
+            .insert(state.clone(), (*binding, context));
+        Ok(Url::parse(&format!(
+            "https://github.test/login/oauth/authorize?state={state}"
+        ))
+        .unwrap())
+    }
+
+    async fn finish(
+        &self,
+        state: &str,
+        code: &str,
+        binding: &LoginBinding,
+    ) -> Result<(GitHubUser, Option<String>), LoginError> {
+        let mut flows = self.flows.lock().unwrap();
+        if flows.get(state).is_none_or(|(bound, _)| bound != binding) {
+            return Err(LoginError::InvalidToken);
+        }
+        let (_, context) = flows.remove(state).unwrap();
+        let user = self.tokens.lock().unwrap().get(code).cloned();
+        user.map(|user| (user, context))
+            .ok_or(LoginError::InvalidToken)
     }
 }
 

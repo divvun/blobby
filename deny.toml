@@ -86,6 +86,7 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = [
+    "https://github.com/necessary-nu/frosh",
     "https://github.com/necessary-nu/trapezia",
     "https://github.com/necessary-nu/pgorm",
     "https://github.com/necessary-nu/prql",

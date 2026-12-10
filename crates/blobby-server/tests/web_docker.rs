@@ -1,0 +1,307 @@
+mod support;
+
+use std::{collections::HashMap, sync::Mutex};
+
+use poem::{
+    Response,
+    http::{Method, StatusCode, header},
+};
+use support::{
+    github_user,
+    server::{Blobby, blobby, blobby_auditing_to, row},
+};
+use trapezia::{
+    github::GitHubUser,
+    user::{NewUser, PgUsers, UserStore as _},
+    username::ascii::AsciiUsername,
+};
+use url::Url;
+
+const SESSION: &str = "__Host-blobby-session";
+const LOGIN: &str = "__Host-blobby-login";
+
+/// Keeps the cookies the server sets, and sends them back, as a browser would.
+#[derive(Default)]
+struct Browser {
+    cookies: Mutex<HashMap<String, String>>,
+}
+
+struct Page {
+    status: StatusCode,
+    location: Option<String>,
+    set_cookies: Vec<String>,
+    body: String,
+}
+
+impl Page {
+    fn sets(&self, name: &str) -> Option<&str> {
+        self.set_cookies
+            .iter()
+            .find(|cookie| cookie.starts_with(&format!("{name}=")))
+            .map(String::as_str)
+    }
+}
+
+impl Browser {
+    async fn send(
+        &self,
+        blobby: &Blobby,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Page {
+        let mut request = blobby.client.request(method, path);
+        let cookies = self
+            .cookies
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if !cookies.is_empty() {
+            request = request.header(header::COOKIE, cookies);
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response: Response = request.send().await.0;
+        let set_cookies: Vec<String> = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        for cookie in &set_cookies {
+            let (pair, attributes) = cookie.split_once(';').unwrap_or((cookie, ""));
+            let (name, value) = pair.split_once('=').unwrap();
+            let mut jar = self.cookies.lock().unwrap();
+            if attributes.contains("Max-Age=0") {
+                jar.remove(name);
+            } else {
+                jar.insert(name.to_owned(), value.to_owned());
+            }
+        }
+        Page {
+            status: response.status(),
+            location: response
+                .headers()
+                .get(header::LOCATION)
+                .map(|value| value.to_str().unwrap().to_owned()),
+            set_cookies,
+            body: response.into_body().into_string().await.unwrap(),
+        }
+    }
+
+    async fn get(&self, blobby: &Blobby, path: &str) -> Page {
+        self.send(blobby, Method::GET, path, &[]).await
+    }
+
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.cookies.lock().unwrap().get(name).cloned()
+    }
+
+    /// Starts a GitHub login, answering the `state` GitHub would send back.
+    async fn start_login(&self, blobby: &Blobby, return_to: &str) -> String {
+        let path = format!("/auth/github?return_to={return_to}");
+        let page = self.get(blobby, &path).await;
+        assert_eq!(page.status, StatusCode::SEE_OTHER);
+        let authorize = Url::parse(page.location.as_deref().unwrap()).unwrap();
+        authorize
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .map(|(_, state)| state.into_owned())
+            .unwrap()
+    }
+
+    async fn finish_login(&self, blobby: &Blobby, state: &str, code: &str) -> Page {
+        let path = format!("/auth/github/callback?state={state}&code={code}");
+        self.get(blobby, &path).await
+    }
+
+    /// Signs `user` in through GitHub as a member of the `sme` team.
+    async fn sign_in(&self, blobby: &Blobby, user: &GitHubUser) -> Page {
+        blobby.teams.join("speech-sme", &user.login);
+        let code = format!("code-{}", user.login);
+        blobby.verifier.issue(&code, user);
+        let state = self.start_login(blobby, "/").await;
+        self.finish_login(blobby, &state, &code).await
+    }
+}
+
+// [spec:blobby:def:web/test]
+// [spec:blobby:req:web.login.start/test]
+// [spec:blobby:req:web.login.finish/test]
+// [spec:blobby:req:web.home/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn browser_logins_set_a_session_cookie() {
+    let blobby = blobby().await;
+    let browser = Browser::default();
+    let home = browser.get(&blobby, "/").await;
+    assert_eq!(home.status, StatusCode::OK);
+    assert!(home.body.starts_with("<!DOCTYPE html>"), "{}", home.body);
+    assert!(home.body.contains("<title>Sign in · blobby</title>"));
+    assert!(
+        home.body.contains(r#"href="/auth/github""#),
+        "{}",
+        home.body
+    );
+
+    let user = github_user();
+    blobby.teams.join("speech-sme", &user.login);
+    blobby.verifier.issue("code-member", &user);
+    let page = browser
+        .get(&blobby, "/auth/github?return_to=/stores/sme")
+        .await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert!(
+        page.location
+            .as_deref()
+            .unwrap()
+            .starts_with("https://github.test/login/oauth/authorize?state=")
+    );
+    let binding = page.sets(LOGIN).unwrap();
+    assert!(
+        binding.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"),
+        "{binding}"
+    );
+    assert_eq!(browser.cookie(LOGIN).unwrap().len(), 43);
+
+    let state = Url::parse(page.location.as_deref().unwrap())
+        .unwrap()
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let page = browser.finish_login(&blobby, &state, "code-member").await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
+    assert_eq!(page.location.as_deref(), Some("/stores/sme"));
+    let session = page.sets(SESSION).unwrap();
+    assert!(
+        session.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000"),
+        "{session}"
+    );
+    assert!(page.sets(LOGIN).unwrap().contains("Max-Age=0"));
+    assert_eq!(
+        blobby.audited(&user.login).await,
+        [row("login", None, None)]
+    );
+
+    let home = browser.get(&blobby, "/").await;
+    assert_eq!(home.status, StatusCode::OK);
+    assert!(home.body.contains(&user.login), "{}", home.body);
+    assert!(home.body.contains(r#"action="/auth/logout""#));
+    assert!(home.body.contains(r#"href="/stores/sme""#));
+    assert!(!home.body.contains("/stores/smj"));
+
+    let bearer = format!("trapezia_session.v1.{}", browser.cookie(SESSION).unwrap());
+    let (status, stores) = blobby
+        .call(Method::GET, "/api/v1/stores", Some(&bearer), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stores["stores"][0]["store"], "sme");
+}
+
+// [spec:blobby:req:web.login.start/test]
+// [spec:blobby:req:web.login.finish/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn failed_browser_logins_set_no_session() {
+    let blobby = blobby().await;
+    let member = github_user();
+    blobby.teams.join("speech-sme", &member.login);
+    blobby.verifier.issue("code-member", &member);
+
+    let browser = Browser::default();
+    let page = browser
+        .finish_login(&blobby, "never-started", "code-member")
+        .await;
+    assert_eq!(page.status, StatusCode::BAD_REQUEST);
+
+    let first = browser.start_login(&blobby, "/").await;
+    let elsewhere = Browser::default();
+    let second = elsewhere.start_login(&blobby, "/").await;
+    let page = browser.finish_login(&blobby, &second, "code-member").await;
+    assert_eq!(
+        page.status,
+        StatusCode::BAD_REQUEST,
+        "another browser's login"
+    );
+    let page = browser.finish_login(&blobby, &first, "never-issued").await;
+    assert_eq!(page.status, StatusCode::BAD_REQUEST);
+
+    let outsider = github_user();
+    blobby.verifier.issue("code-outsider", &outsider);
+    let state = browser.start_login(&blobby, "/").await;
+    let page = browser.finish_login(&blobby, &state, "code-outsider").await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+
+    let squatted = github_user();
+    PgUsers::<AsciiUsername>::new(blobby.pool.clone(), "users")
+        .create_user(NewUser::new(&squatted.login).unwrap())
+        .await
+        .unwrap();
+    blobby.teams.join("speech-sme", &squatted.login);
+    blobby.verifier.issue("code-squatted", &squatted);
+    let state = browser.start_login(&blobby, "/").await;
+    let page = browser.finish_login(&blobby, &state, "code-squatted").await;
+    assert_eq!(page.status, StatusCode::CONFLICT);
+    assert!(browser.cookie(SESSION).is_none());
+
+    let state = browser.start_login(&blobby, "//evil.example/").await;
+    let page = browser.finish_login(&blobby, &state, "code-member").await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.location.as_deref(), Some("/"));
+
+    let unreachable = pgorm::connect("postgresql://blobby@127.0.0.1:1/blobby".parse().unwrap());
+    let unaudited = blobby_auditing_to(unreachable).await;
+    let browser = Browser::default();
+    let page = browser.sign_in(&unaudited, &github_user()).await;
+    assert_eq!(page.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(page.sets(SESSION).is_none());
+}
+
+// [spec:blobby:req:web.logout/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn signing_out_ends_the_session() {
+    let blobby = blobby().await;
+    let browser = Browser::default();
+    let user = github_user();
+    let page = browser.sign_in(&blobby, &user).await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
+    let bearer = format!("trapezia_session.v1.{}", browser.cookie(SESSION).unwrap());
+
+    let forged = browser
+        .send(
+            &blobby,
+            Method::POST,
+            "/auth/logout",
+            &[("origin", "https://evil.example")],
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert!(browser.get(&blobby, "/").await.body.contains(&user.login));
+
+    let page = browser
+        .send(
+            &blobby,
+            Method::POST,
+            "/auth/logout",
+            &[
+                ("origin", "https://blobby.test"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        )
+        .await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.location.as_deref(), Some("/"));
+    assert!(page.sets(SESSION).unwrap().contains("Max-Age=0"));
+    assert!(browser.cookie(SESSION).is_none());
+    let (status, _) = blobby
+        .call(Method::GET, "/api/v1/stores", Some(&bearer), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the session ended");
+}
