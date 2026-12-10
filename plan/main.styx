@@ -58,6 +58,22 @@ children (
                 id infra.ci
                 title "GitHub Actions: format, lint, tests, cargo-deny, and the Docker suite"
                 deps (infra.docker)
+                sealed true
+                log (
+                    {
+                        at 2026-12-10T10:03:57.272447Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-10T10:04:00.980865Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
         )
     }
