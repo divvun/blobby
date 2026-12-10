@@ -13,8 +13,10 @@ base64 = "0.23.1"
 blobby-azure = { path = "crates/blobby-azure" }
 blobby-core = { path = "crates/blobby-core" }
 blake3 = "1.8.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
 hmac = "0.13.0"
 jiff = "1.1.1"
+pgorm = { git = "https://github.com/necessary-nu/pgorm", rev = "f1f723115427604d59349be5f67d42f251e67569" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 secrecy = "0.10.3"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -24,6 +26,7 @@ sha2 = "0.11.3"
 tempfile = "3.20.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1.44"
 trapezia = { git = "https://github.com/necessary-nu/trapezia", rev = "69197642eaa12a0a9405a745b2839f4d3e371a6f", default-features = false }
 unicode-normalization = "0.1.24"
 url = { version = "2.5.9", features = ["serde"] }

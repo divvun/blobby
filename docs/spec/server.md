@@ -30,3 +30,20 @@
 
 > [spec:blobby:req:access.cache]
 > `TeamPermissions` MUST cache each answer about one login's membership of one team for 60 seconds, so removing someone from a team takes effect within a minute without asking GitHub on every request. When GitHub cannot be asked, the check MUST fail with `PermissionError::Unavailable`, and that failure MUST NOT be cached or treated as "not a member".
+
+## Login
+
+> [spec:blobby:def:login]
+> `Login<V, M>` signs people in. It verifies GitHub tokens through a `TokenVerifier` (`V`), which trapezia's `GitHubOAuth` implements, and checks permissions through `TeamPermissions<M>`. Users, their GitHub identities, and sessions live in PostgreSQL through trapezia's `PgUsers`, `PgGitHubIdentities`, and `PgSessions`. A session's `SessionData` holds the `user_id`, the `github_user_id`, and the GitHub `login`. Errors are `LoginError`: `InvalidToken`, `NoStores`, `UsernameTaken`, and `Unavailable`.
+
+> [spec:blobby:req:login.exchange]
+> `Login::exchange(github_token)` MUST:
+> 1. verify the token with GitHub, returning `LoginError::InvalidToken` for a token GitHub does not vouch for as issued to this app;
+> 2. return `LoginError::NoStores`, before creating any user or session, when the GitHub user may not read any store;
+> 3. find the user linked to the GitHub account's numeric id and record the login, or else provision a new user linked to it, returning `LoginError::UsernameTaken` when the login is already another user's name;
+> 4. create a session lasting 30 days and return it as a `SessionResponse` whose `token` is trapezia's `SessionToken` form of the session id.
+>
+> The GitHub token MUST NOT be stored. A database or GitHub failure MUST return `LoginError::Unavailable`.
+
+> [spec:blobby:req:login.logout]
+> `Login::logout(session_id)` MUST expire the session, so its token stops working at once.

@@ -13,6 +13,9 @@ rule_versions (
     {id config, version 0}
     {id config.secrets, version 0}
     {id config.validation, version 0}
+    {id login, version 0}
+    {id login.exchange, version 0}
+    {id login.logout, version 0}
     {id manifest, version 0}
     {id manifest.hash, version 0}
     {id manifest.order, version 0}
@@ -74,6 +77,19 @@ impl_evidence (
         {id config, version 0}
         {id config.secrets, version 0}
         {id config.validation, version 0}
+    )}
+    {id access.login, covered_rules (
+        login
+        login.exchange
+        login.logout
+    ), covered_claims (
+        {impl_name main, rule login}
+        {impl_name main, rule login.exchange}
+        {impl_name main, rule login.logout}
+    ), rule_versions_seen (
+        {id login, version 0}
+        {id login.exchange, version 0}
+        {id login.logout, version 0}
     )}
     {id access.teams, covered_rules (
         access.cache

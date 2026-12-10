@@ -62,6 +62,10 @@ wait_for PostgreSQL docker exec "$postgres_container" \
 azurite_url="http://127.0.0.1:$(host_port "$azurite_container" 10000/tcp)/devstoreaccount1"
 wait_for Azurite curl --silent --output /dev/null "${azurite_url}?comp=list"
 
+docker exec --interactive "$postgres_container" \
+  psql -X -q -v ON_ERROR_STOP=1 --username postgres --dbname postgres \
+  < crates/blobby-server/resources/schema.sql
+
 export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:$(host_port "$postgres_container" 5432/tcp)/postgres"
 export AZURITE_BLOB_URL="$azurite_url"
 

@@ -214,7 +214,18 @@ children (
             {
                 id access.login
                 title "Exchange a verified GitHub token for a blobby session"
+                implements {
+                    main ([spec:blobby:def:login] [spec:blobby:req:login.exchange] [spec:blobby:req:login.logout])
+                }
                 deps (access.config core.api infra.docker)
+                log (
+                    {
+                        at 2026-12-10T10:10:06.941814Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

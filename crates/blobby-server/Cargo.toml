@@ -9,14 +9,18 @@ repository.workspace = true
 [dependencies]
 blobby-azure.workspace = true
 blobby-core.workspace = true
+chrono.workspace = true
 jiff.workspace = true
+pgorm.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_styx.workspace = true
 thiserror.workspace = true
-trapezia = { workspace = true, features = ["github"] }
+tracing.workspace = true
+trapezia = { workspace = true, features = ["github", "poem"] }
 url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 tokio.workspace = true
+uuid = { version = "1.29.0", features = ["v4"] }
