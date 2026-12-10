@@ -1,0 +1,11 @@
+[package]
+name = "blobby-core"
+description = "Names, manifests, and API types shared by the blobby server and CLI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+unicode-normalization.workspace = true

@@ -1,0 +1,19 @@
+# blobby
+
+Storage for speech data. Each language has its own store in Azure Blob Storage. People sign in
+with GitHub, and membership of a GitHub team decides which stores they can read and upload to.
+Files are never overwritten: uploads can only create new files, and only admins can delete.
+
+Clients talk to Azure directly through short-lived links the server signs, so the server never
+handles the audio itself, and tools such as azcopy, rclone, and DVC work with the same links.
+
+## Crates
+
+| Crate | Purpose |
+| --- | --- |
+| [`blobby-core`](crates/blobby-core) | Store names, blob paths, manifests, and the API types the server and CLI share |
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option.

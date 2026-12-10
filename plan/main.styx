@@ -13,7 +13,23 @@ children (
         children (
             {
                 id infra.workspace
-                title "Cargo workspace with core, Azure, server, and CLI crates, and nplan checks"
+                title "Cargo workspace, toolchain, nplan checks, and dependency policy"
+                sealed true
+                log (
+                    {
+                        at 2026-12-10T09:49:58.603615Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+
+                    {
+                        at 2026-12-10T09:50:59.456322Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Doing → Done (nplan complete)"
+                    }
+                )
             }
 
             {
@@ -47,6 +63,14 @@ children (
                     )
                 }
                 deps (infra.workspace)
+                log (
+                    {
+                        at 2026-12-10T09:50:59.551386Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

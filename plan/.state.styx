@@ -1,5 +1,7 @@
 schema_version 7
 
+last_sync_at 2026-12-10T09:51:45.320185Z
+
 rule_versions (
     {id names, version 0}
     {id names.blob-path, version 0}
@@ -33,4 +35,9 @@ derived_priorities (
     {id web.playback, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
 )
 
-onboarding {kind @init, phase 2}
+assertions (
+    {id infra.workspace, kind @complete, author "brendan@necessary.nu", at 2026-12-10T09:50:59.456322Z}
+    {id core.names, kind @doing, author "brendan@necessary.nu", at 2026-12-10T09:50:59.551386Z}
+)
+
+onboarding {kind @init, phase 4}
