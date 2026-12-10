@@ -19,7 +19,10 @@ use blobby_test_support::{AZURITE_ACCOUNT, AZURITE_KEY, FakeTeams, FakeVerifier}
 use jiff::SignedDuration;
 use poem::{
     EndpointExt as _, IntoResponse as _, Request, Response, Route, Server, get, handler,
-    http::StatusCode, listener::TcpListener, post, web::Json,
+    http::StatusCode,
+    listener::{Acceptor as _, Listener as _, TcpListener},
+    post,
+    web::Json,
 };
 use serde_json::{Value, json};
 use trapezia::github::{GitHubUser, GitHubUserId};
@@ -96,8 +99,12 @@ fn github(base: Url) -> impl poem::Endpoint {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let listen: SocketAddr = setting("BLOBBY_DEV_LISTEN", "127.0.0.1:8080").parse()?;
-    let base = Url::parse(&format!("http://localhost:{}/", listen.port()))?;
+    let listen: SocketAddr = setting("BLOBBY_DEV_LISTEN", "127.0.0.1:0").parse()?;
+    let acceptor = TcpListener::bind(listen).into_acceptor().await?;
+    let address = *acceptor.local_addr()[0]
+        .as_socket_addr()
+        .ok_or("the listener has no IP address")?;
+    let base = Url::parse(&format!("http://{address}/"))?;
     let login = setting("BLOBBY_DEV_LOGIN", "dev");
     let pool = startup::connect_database(&std::env::var("DATABASE_URL")?)?;
     let account = Account::new(
@@ -154,19 +161,28 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = Route::new()
         .nest("/dev/github", github(base.clone()))
         .nest("/", server::app(state));
-    if admin {
-        eprintln!(
-            "blobby is serving {base} as {login}, an administrator, who may read, upload, and \
-             delete in `sme` and `smj`"
-        );
+    let who = if admin {
+        format!("{login}, an administrator, who may read, upload, and delete in `sme` and `smj`")
     } else {
-        eprintln!(
-            "blobby is serving {base} as {login}, a member of the `sme` team, who may read and \
-             upload there but delete nothing and not read `smj`; set BLOBBY_DEV_ADMIN=1 to be an \
-             administrator"
-        );
-    }
-    Server::new(TcpListener::bind(listen)).run(app).await?;
+        format!(
+            "{login}, a member of the `sme` team, who may read and upload there but delete \
+             nothing and not read `smj`; set BLOBBY_DEV_ADMIN=1 to be an administrator"
+        )
+    };
+    let server = base.as_str().trim_end_matches('/');
+    eprintln!(
+        "
+blobby is serving {base} as {who}.
+  Web viewer: open {base} in Chrome or Firefox and sign in.
+  CLI, in another terminal:
+    cargo install --path crates/blobby-cli
+    export BLOBBY_CONFIG_DIR=\"$(mktemp -d)\"
+    blobby login --server {server}
+    blobby upload sme <files or folders>
+Stop with Ctrl-C; the containers and everything stored in them are removed.
+"
+    );
+    Server::new_with_acceptor(acceptor).run(app).await?;
     Ok(())
 }
 

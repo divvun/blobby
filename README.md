@@ -28,12 +28,14 @@ scripts/dev.sh                    # a member of the `sme` team
 BLOBBY_DEV_ADMIN=1 scripts/dev.sh # an administrator, who may also delete
 ```
 
-Open <http://localhost:8080/> in Chrome or Firefox and sign in, or in another terminal:
+It picks a free port and prints the address, such as `http://127.0.0.1:63783/`, with the commands
+to use it; set `BLOBBY_DEV_LISTEN=127.0.0.1:<port>` to choose the port. Open the address in Chrome
+or Firefox and sign in, or in another terminal:
 
 ```sh
 cargo install --path crates/blobby-cli
 export BLOBBY_CONFIG_DIR="$(mktemp -d)"  # keeps this session apart from any real one
-blobby login --server http://localhost:8080
+blobby login --server http://127.0.0.1:<port>
 blobby upload sme ~/recordings --to trial
 ```
 

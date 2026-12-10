@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs blobby on this machine for trying it by hand: throwaway PostgreSQL and Azurite containers,
 # and the server with a stand-in for GitHub (crates/blobby-server/examples/dev.rs). Everything is
-# removed when it stops. Set BLOBBY_DEV_LISTEN (default 127.0.0.1:8080) or BLOBBY_DEV_LOGIN
-# (default dev) to change the address or the user, and BLOBBY_DEV_ADMIN=1 to make that user an
-# administrator, who may delete.
+# removed when it stops. The server listens on a free port unless BLOBBY_DEV_LISTEN names an
+# address, and prints how to reach it. Set BLOBBY_DEV_LOGIN (default dev) to change the user, and
+# BLOBBY_DEV_ADMIN=1 to make that user an administrator, who may delete.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,16 +14,14 @@ azurite_image="${BLOBBY_AZURITE_IMAGE:-mcr.microsoft.com/azure-storage/azurite}"
 run_id="$$-${RANDOM}"
 postgres_container="blobby-dev-postgres-${run_id}"
 azurite_container="blobby-dev-azurite-${run_id}"
-listen="${BLOBBY_DEV_LISTEN:-127.0.0.1:8080}"
-port="${listen##*:}"
 started=()
 
 cleanup() {
   local exit_status=$?
   trap - EXIT INT TERM
-  for container in "${started[@]}"; do
-    docker rm --force "$container" >/dev/null 2>&1 || true
-  done
+  if ((${#started[@]})); then
+    docker rm --force "${started[@]}" >/dev/null 2>&1 || true
+  fi
   exit "$exit_status"
 }
 trap cleanup EXIT
@@ -73,18 +71,4 @@ docker exec --interactive "$postgres_container" \
 
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:$(host_port "$postgres_container" 5432/tcp)/postgres?sslmode=disable"
 export AZURITE_BLOB_URL="$azurite_url"
-export BLOBBY_DEV_LISTEN="$listen"
-
-cat <<EOF
-
-blobby is starting at http://localhost:${port}/
-  Web viewer:  open http://localhost:${port}/ in Chrome or Firefox and sign in.
-  CLI, in another terminal:
-    cargo install --path crates/blobby-cli
-    export BLOBBY_CONFIG_DIR="\$(mktemp -d)"
-    blobby login --server http://localhost:${port}
-    blobby upload sme <files or folders>
-Stop with Ctrl-C; the containers and everything stored in them are removed.
-
-EOF
 cargo run --quiet -p blobby-server --example dev
