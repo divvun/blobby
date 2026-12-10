@@ -23,3 +23,6 @@ The server and the CLI speak JSON over HTTPS. `blobby_core::api` defines every r
 
 > [spec:blobby:req:api.redaction]
 > The `Debug` output of `SessionRequest`, `SessionResponse`, and `LinkResponse` MUST NOT include the GitHub token, the session token, or a link's query, which holds its signature.
+
+> [spec:blobby:req:api.public-url]
+> `blobby_core::api::is_public_url(url)` MUST accept an `https` URL with a host, and a plain `http` URL only when its host is `localhost` or a loopback address. The server's `public_url` and the server URL the CLI talks to MUST both pass it, so session tokens and links never cross a network in plaintext.

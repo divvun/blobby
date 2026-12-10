@@ -9,7 +9,14 @@ rule_versions (
     {id api, version 1}
     {id api.endpoints, version 1}
     {id api.names, version 0}
+    {id api.public-url, version 0}
     {id api.redaction, version 0}
+    {id cli, version 0}
+    {id cli.login.device, version 0}
+    {id cli.login.exchange, version 0}
+    {id cli.logout, version 0}
+    {id cli.server, version 0}
+    {id cli.session.file, version 0}
     {id config, version 0}
     {id config.secrets, version 0}
     {id config.validation, version 0}
@@ -159,6 +166,31 @@ impl_evidence (
         {id http.uploads, version 0}
         {id startup.containers, version 0}
         {id startup.database, version 0}
+    )}
+    {id cli.login, covered_rules (
+        api.public-url
+        cli
+        cli.login.device
+        cli.login.exchange
+        cli.logout
+        cli.server
+        cli.session.file
+    ), covered_claims (
+        {impl_name main, rule api.public-url}
+        {impl_name main, rule cli}
+        {impl_name main, rule cli.login.device}
+        {impl_name main, rule cli.login.exchange}
+        {impl_name main, rule cli.logout}
+        {impl_name main, rule cli.server}
+        {impl_name main, rule cli.session.file}
+    ), rule_versions_seen (
+        {id api.public-url, version 0}
+        {id cli, version 0}
+        {id cli.login.device, version 0}
+        {id cli.login.exchange, version 0}
+        {id cli.logout, version 0}
+        {id cli.server, version 0}
+        {id cli.session.file, version 0}
     )}
     {id core.api, covered_rules (
         api

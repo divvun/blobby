@@ -1,8 +1,8 @@
-use std::fmt;
+use std::{fmt, net::IpAddr};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use url::Url;
+use url::{Host, Url};
 
 use crate::{BlobPath, StoreName};
 
@@ -109,6 +109,18 @@ pub enum ErrorCode {
 pub struct ApiError {
     pub code: ErrorCode,
     pub message: String,
+}
+
+/// Whether `url` may serve blobby: `https`, or plain `http` only on this machine, for development.
+// [spec:blobby:req:api.public-url]
+pub fn is_public_url(url: &Url) -> bool {
+    match (url.scheme(), url.host()) {
+        ("https", Some(_)) => true,
+        ("http", Some(Host::Domain(domain))) => domain == "localhost",
+        ("http", Some(Host::Ipv4(address))) => IpAddr::V4(address).is_loopback(),
+        ("http", Some(Host::Ipv6(address))) => IpAddr::V6(address).is_loopback(),
+        _ => false,
+    }
 }
 
 /// The URL of every endpoint, below the server's base URL.
@@ -280,6 +292,27 @@ mod tests {
         assert_eq!(serde_json::to_value(&path).unwrap(), json!("a/b.wav"));
         for bad in [json!("../etc/passwd"), json!("a//b"), json!(7)] {
             assert!(serde_json::from_value::<BlobPath>(bad).is_err());
+        }
+    }
+
+    // [spec:blobby:req:api.public-url/test]
+    #[test]
+    fn only_https_or_loopback_http_is_public() {
+        for url in [
+            "https://blobby.example.org/",
+            "http://localhost:8080/",
+            "http://127.0.0.1/",
+            "http://[::1]:3000/",
+        ] {
+            assert!(is_public_url(&Url::parse(url).unwrap()), "{url}");
+        }
+        for url in [
+            "http://blobby.example.org/",
+            "http://10.0.0.1/",
+            "ftp://blobby.example.org/",
+            "file:///tmp/blobby",
+        ] {
+            assert!(!is_public_url(&Url::parse(url).unwrap()), "{url}");
         }
     }
 

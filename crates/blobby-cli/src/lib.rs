@@ -1,0 +1,215 @@
+//! The blobby command: sign in through GitHub and move speech data in and out of stores.
+
+pub mod client;
+pub mod device;
+pub mod session;
+
+use std::io::Write;
+
+use blobby_core::api::{ErrorCode, is_public_url};
+use url::Url;
+
+use crate::{
+    client::{Client, ClientError},
+    device::{DeviceError, DeviceFlow},
+    session::{SessionError, SessionStore, StoredSession},
+};
+
+// [spec:blobby:def:cli]
+#[derive(Debug, thiserror::Error)]
+pub enum CliError {
+    #[error("name the server with --server or BLOBBY_SERVER")]
+    NoServer,
+    #[error("{0} is not https; blobby only speaks plain http to this machine")]
+    NotPublic(String),
+    #[error("you are signed in to {signed_in}, not {asked}; run `blobby login --server {asked}`")]
+    OtherServer { signed_in: String, asked: String },
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Device(#[from] DeviceError),
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    #[error("could not write to the terminal: {0}")]
+    Output(#[from] std::io::Error),
+}
+
+fn public(url: Url) -> Result<Url, CliError> {
+    if is_public_url(&url) {
+        Ok(url)
+    } else {
+        Err(CliError::NotPublic(url.into()))
+    }
+}
+
+/// The server `blobby login` signs in to: the one asked for, or else the stored session's.
+// [spec:blobby:req:cli.server]
+pub fn login_server(stored: Option<&StoredSession>, asked: Option<Url>) -> Result<Url, CliError> {
+    let server = asked
+        .or_else(|| stored.map(|session| session.server.clone()))
+        .ok_or(CliError::NoServer)?;
+    public(server)
+}
+
+/// The stored session other subcommands act as, which must belong to the server asked for.
+// [spec:blobby:req:cli.server]
+pub fn session_for(sessions: &SessionStore, asked: Option<Url>) -> Result<StoredSession, CliError> {
+    let session = sessions.current()?;
+    if let Some(asked) = asked
+        && asked != session.server
+    {
+        return Err(CliError::OtherServer {
+            signed_in: session.server.into(),
+            asked: asked.into(),
+        });
+    }
+    public(session.server.clone())?;
+    Ok(session)
+}
+
+// [spec:blobby:req:cli.login.device]
+// [spec:blobby:req:cli.login.exchange]
+pub async fn login(
+    http: &reqwest::Client,
+    sessions: &SessionStore,
+    asked: Option<Url>,
+    out: &mut impl Write,
+) -> Result<StoredSession, CliError> {
+    let server = login_server(sessions.load().ok().flatten().as_ref(), asked)?;
+    let client = Client::new(http.clone(), server.clone());
+    let info = client.info().await?;
+    let flow = DeviceFlow::new(http.clone(), info.github_url, info.github_client_id);
+    let code = flow.start().await?;
+    writeln!(
+        out,
+        "To sign in to {server}, open {} and enter the code {}",
+        code.verification_uri, code.user_code
+    )?;
+    out.flush()?;
+    let github_token = flow.wait(&code).await?;
+    let response = client.sign_in(&github_token).await?;
+    let session = StoredSession {
+        server,
+        token: response.token.into(),
+        login: response.login,
+        expires_at: response.expires_at,
+    };
+    sessions.save(&session)?;
+    writeln!(
+        out,
+        "Signed in to {} as {} until {}",
+        session.server, session.login, session.expires_at
+    )?;
+    Ok(session)
+}
+
+// [spec:blobby:req:cli.logout]
+pub async fn logout(
+    http: &reqwest::Client,
+    sessions: &SessionStore,
+    asked: Option<Url>,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let session = match session_for(sessions, asked) {
+        Ok(session) => session,
+        Err(CliError::Session(SessionError::NotSignedIn)) => {
+            writeln!(out, "You are not signed in")?;
+            return Ok(());
+        }
+        Err(CliError::Session(SessionError::Expired(_) | SessionError::Unreadable { .. })) => {
+            sessions.remove()?;
+            writeln!(out, "Signed out")?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let ended = Client::new(http.clone(), session.server.clone())
+        .with_session(session.token.clone())
+        .sign_out()
+        .await;
+    match ended {
+        Ok(()) => {}
+        Err(error) if error.code() == Some(ErrorCode::Unauthorized) => {}
+        Err(ClientError::Http(error)) => {
+            sessions.remove()?;
+            writeln!(
+                out,
+                "Could not reach {} ({error}). Removed the session from this computer; it stays valid on the server until {}.",
+                session.server, session.expires_at
+            )?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    }
+    sessions.remove()?;
+    writeln!(out, "Signed out of {}", session.server)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::{SignedDuration, Timestamp};
+    use secrecy::SecretString;
+
+    use super::*;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    fn stored(server: &str) -> StoredSession {
+        StoredSession {
+            server: url(server),
+            token: SecretString::from("trapezia_session.v1.x"),
+            login: "octocat".to_owned(),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
+        }
+    }
+
+    // [spec:blobby:req:cli.server/test]
+    #[test]
+    fn login_uses_the_flag_then_the_stored_server() {
+        let home = stored("https://blobby.example.org/");
+        assert!(matches!(login_server(None, None), Err(CliError::NoServer)));
+        assert_eq!(
+            login_server(Some(&home), None).unwrap(),
+            url("https://blobby.example.org/")
+        );
+        assert_eq!(
+            login_server(Some(&home), Some(url("https://other.example.org"))).unwrap(),
+            url("https://other.example.org/")
+        );
+        assert!(matches!(
+            login_server(None, Some(url("http://blobby.example.org/"))),
+            Err(CliError::NotPublic(_))
+        ));
+    }
+
+    // [spec:blobby:req:cli.server/test]
+    #[test]
+    fn other_commands_stay_on_the_signed_in_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = SessionStore::new(dir.path().to_owned());
+        assert!(matches!(
+            session_for(&sessions, None),
+            Err(CliError::Session(SessionError::NotSignedIn))
+        ));
+        sessions
+            .save(&stored("https://blobby.example.org/"))
+            .unwrap();
+        assert!(session_for(&sessions, None).is_ok());
+        assert!(session_for(&sessions, Some(url("https://blobby.example.org"))).is_ok());
+        assert!(matches!(
+            session_for(&sessions, Some(url("https://other.example.org/"))),
+            Err(CliError::OtherServer { .. })
+        ));
+
+        sessions
+            .save(&stored("http://blobby.example.org/"))
+            .unwrap();
+        assert!(matches!(
+            session_for(&sessions, None),
+            Err(CliError::NotPublic(_))
+        ));
+    }
+}

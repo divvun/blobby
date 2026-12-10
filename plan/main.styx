@@ -330,8 +330,27 @@ children (
         children (
             {
                 id cli.login
-                title "Device-flow login and a stored session"
+                title "Device-flow login and logout, with a stored session"
+                implements {
+                    main (
+                        [spec:blobby:def:cli]
+                        [spec:blobby:req:cli.server]
+                        [spec:blobby:req:cli.login.device]
+                        [spec:blobby:req:cli.login.exchange]
+                        [spec:blobby:req:cli.session.file]
+                        [spec:blobby:req:cli.logout]
+                        [spec:blobby:req:api.public-url]
+                    )
+                }
                 deps (access.login)
+                log (
+                    {
+                        at 2026-12-10T10:43:13.420062Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

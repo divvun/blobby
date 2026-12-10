@@ -1,16 +1,16 @@
 use std::{
     collections::HashSet,
     fmt, fs, io,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     path::{Path, PathBuf},
 };
 
 use blobby_azure::{Account, ContainerName};
-use blobby_core::StoreName;
+use blobby_core::{StoreName, api::is_public_url};
 use jiff::SignedDuration;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
-use url::{Host, Url};
+use url::Url;
 
 const MAX_LINK_LIFETIME_MINUTES: i64 = 24 * 60;
 const MAX_GITHUB_NAME_BYTES: usize = 100;
@@ -154,17 +154,6 @@ fn is_github_name(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-}
-
-// [spec:blobby:req:config.validation]
-fn is_public_url(url: &Url) -> bool {
-    match (url.scheme(), url.host()) {
-        ("https", Some(_)) => true,
-        ("http", Some(Host::Domain(domain))) => domain == "localhost",
-        ("http", Some(Host::Ipv4(address))) => IpAddr::V4(address).is_loopback(),
-        ("http", Some(Host::Ipv6(address))) => IpAddr::V6(address).is_loopback(),
-        _ => false,
-    }
 }
 
 // [spec:blobby:req:config.validation]
