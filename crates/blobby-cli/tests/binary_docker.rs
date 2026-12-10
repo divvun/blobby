@@ -43,8 +43,8 @@ fn blobby_command(config: &Path, args: &[&str]) -> Command {
     command
 }
 
-/// The same command run by `script`, so its standard streams are a terminal; its output is the
-/// terminal's transcript.
+/// The same command run by `script`, so its standard streams are an xterm, unless the command
+/// sets `TERM` itself; its output is the terminal's transcript.
 fn on_a_terminal(command: &Command) -> Command {
     let program = command.get_program().to_owned();
     let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
@@ -59,6 +59,7 @@ fn on_a_terminal(command: &Command) -> Command {
             .collect();
         script.args(["-q", "-e", "-c", &line.join(" "), "/dev/null"]);
     }
+    script.env("TERM", "xterm-256color");
     for (key, value) in command.get_envs() {
         match value {
             Some(value) => script.env(key, value),
@@ -183,7 +184,7 @@ async fn the_binary_moves_files_through_the_server() {
     assert!(text(&refused.stderr).starts_with("blobby: nothing is stored at nothing-here"));
 }
 
-// [spec:blobby:req:cli.progress+1/test]
+// [spec:blobby:req:cli.progress+2/test]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn terminals_get_a_progress_bar_that_clears() {
@@ -252,5 +253,30 @@ async fn terminals_get_a_progress_bar_that_clears() {
     assert!(
         !text(&shown.stdout).contains(" files ["),
         "quiet shows no bar"
+    );
+
+    let elsewhere = data.path().join("elsewhere");
+    let mut dumb = blobby_command(
+        config,
+        &[
+            "download",
+            "sme",
+            "takes",
+            "--to",
+            elsewhere.to_str().unwrap(),
+        ],
+    );
+    dumb.env("TERM", "dumb");
+    let shown = run(on_a_terminal(&dumb)).await;
+    let transcript = text(&shown.stdout);
+    assert!(shown.status.success(), "{transcript}");
+    assert!(
+        !transcript.contains(" files ["),
+        "a dumb terminal gets no bar"
+    );
+    assert!(!transcript.contains('\x1b'), "{transcript:?}");
+    assert!(
+        transcript.contains("2 downloaded, 0 already there, 0 failed"),
+        "{transcript:?}"
     );
 }

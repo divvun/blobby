@@ -64,8 +64,8 @@
 
 ## Reporting
 
-> [spec:blobby:req:cli.progress+1]
-> When standard error is a terminal and `--quiet` is not given, `blobby upload` and `blobby download` MUST show a progress bar there: the bytes moved out of the total, the speed, the time left, and the files finished out of the total. The bar MUST NOT be drawn before those totals are known. It MUST move as bytes are sent or arrive, MUST count a file found already in place as done, MUST keep below the lines they print, and MUST be removed when they finish or stop. When standard error is not a terminal they MUST print their lines only.
+> [spec:blobby:req:cli.progress+2]
+> When standard error is a terminal that can draw one, which `TERM` names as something other than `dumb`, and `--quiet` is not given, `blobby upload` and `blobby download` MUST show a progress bar there: the bytes moved out of the total, the speed, the time left, and the files finished out of the total. The bar MUST NOT be drawn before those totals are known. It MUST move as bytes are sent or arrive, MUST count a file found already in place as done, MUST keep below the lines they print, and MUST be removed when they finish or stop. Otherwise they MUST print their lines only.
 
 > [spec:blobby:req:cli.quiet]
 > `blobby upload`, `blobby download`, and `blobby rm` MUST accept `--quiet` (`-q`), which leaves out the progress bar, the lines saying a file was moved, skipped, or deleted, and the closing summary, and keeps every warning and failure.

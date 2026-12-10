@@ -258,7 +258,7 @@ pub fn dry_run(
 
 // [spec:blobby:req:cli.upload.plan]
 // [spec:blobby:req:cli.upload.send+1]
-// [spec:blobby:req:cli.progress+1]
+// [spec:blobby:req:cli.progress+2]
 pub async fn upload(
     signed_in: &SignedIn,
     store: &StoreName,

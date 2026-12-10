@@ -235,7 +235,7 @@ impl Tally {
 
 /// Downloads each of `wanted` below `to`, a few at a time, saying how each went.
 // [spec:blobby:req:cli.download]
-// [spec:blobby:req:cli.progress+1]
+// [spec:blobby:req:cli.progress+2]
 pub async fn fetch_all(
     blobs: &Blobs,
     link: &ReadLink<'_>,

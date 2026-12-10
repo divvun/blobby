@@ -3,7 +3,7 @@
 
 use std::{
     fmt::Display,
-    io::{self, IsTerminal as _, Write},
+    io::{self, Write},
     sync::Arc,
     time::Duration,
 };
@@ -14,7 +14,7 @@ use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 const BAR_TEMPLATE: &str =
     "{spinner} {msg} [{bar:30}] {bytes}/{total_bytes} {binary_bytes_per_sec}, {eta} left";
 
-// [spec:blobby:req:cli.progress+1]
+// [spec:blobby:req:cli.progress+2]
 fn styled_bar() -> ProgressBar {
     let style = ProgressStyle::with_template(BAR_TEMPLATE)
         .expect("a valid template")
@@ -44,10 +44,11 @@ impl<W: Write> Report<W> {
         }
     }
 
-    /// Adds a progress bar on standard error, when it is a terminal and the report is not quiet.
-    // [spec:blobby:req:cli.progress+1]
+    /// Adds a progress bar on standard error, when it is a terminal that can draw one, as `TERM`
+    /// says, and the report is not quiet.
+    // [spec:blobby:req:cli.progress+2]
     pub fn with_terminal_bar(self) -> Self {
-        if !io::stderr().is_terminal() {
+        if ProgressDrawTarget::stderr().is_hidden() {
             return self;
         }
         let bar = styled_bar();
@@ -58,7 +59,7 @@ impl<W: Write> Report<W> {
     }
 
     /// Draws `bar`, unless the report is quiet.
-    // [spec:blobby:req:cli.progress+1]
+    // [spec:blobby:req:cli.progress+2]
     pub fn with_bar(mut self, bar: ProgressBar) -> Self {
         if !self.quiet {
             self.bar = Some(bar);
@@ -66,9 +67,9 @@ impl<W: Write> Report<W> {
         self
     }
 
-    // [spec:blobby:req:cli.progress+1]
+    // [spec:blobby:req:cli.progress+2]
     /// Sets the totals, and only then shows a terminal's bar, so it never shows a total of nothing.
-    // [spec:blobby:req:cli.progress+1]
+    // [spec:blobby:req:cli.progress+2]
     pub fn start(&mut self, files: usize, bytes: u64) {
         self.files = files;
         self.count();
@@ -82,7 +83,7 @@ impl<W: Write> Report<W> {
     }
 
     /// The hook that moves the bar as bytes move, when there is a bar.
-    // [spec:blobby:req:cli.progress+1]
+    // [spec:blobby:req:cli.progress+2]
     pub fn progress(&self) -> Option<Progress> {
         self.bar.clone().map(|bar| {
             let progress: Progress = Arc::new(move |bytes| bar.inc(bytes));
@@ -96,7 +97,7 @@ impl<W: Write> Report<W> {
         }
     }
 
-    // [spec:blobby:req:cli.progress+1]
+    // [spec:blobby:req:cli.progress+2]
     fn write(&mut self, line: impl Display) -> io::Result<()> {
         let lines = &mut self.lines;
         match &self.bar {
@@ -140,7 +141,7 @@ impl<W: Write> Report<W> {
     }
 
     /// Removes the bar, then gives the summary unless the report is quiet.
-    // [spec:blobby:req:cli.progress+1]
+    // [spec:blobby:req:cli.progress+2]
     // [spec:blobby:req:cli.quiet]
     pub fn finish(&mut self, summary: impl Display) -> io::Result<()> {
         if let Some(bar) = self.bar.take() {
@@ -158,7 +159,7 @@ impl<W: Write> Report<W> {
 }
 
 /// A transfer that stops early, on an error, takes its bar with it.
-// [spec:blobby:req:cli.progress+1]
+// [spec:blobby:req:cli.progress+2]
 impl<W> Drop for Report<W> {
     fn drop(&mut self) {
         if let Some(bar) = self.bar.take() {
@@ -202,7 +203,7 @@ mod tests {
         );
     }
 
-    // [spec:blobby:req:cli.progress+1/test]
+    // [spec:blobby:req:cli.progress+2/test]
     #[test]
     fn bars_appear_only_on_terminals_and_not_quietly() {
         let quiet = Report::new(Vec::new(), true).with_bar(ProgressBar::hidden());
@@ -210,10 +211,13 @@ mod tests {
         let plain = Report::new(Vec::new(), false);
         assert!(plain.progress().is_none());
         let on_terminal = Report::new(Vec::new(), false).with_terminal_bar();
-        assert_eq!(on_terminal.bar.is_some(), io::stderr().is_terminal());
+        assert_eq!(
+            on_terminal.bar.is_some(),
+            !ProgressDrawTarget::stderr().is_hidden()
+        );
     }
 
-    // [spec:blobby:req:cli.progress+1/test]
+    // [spec:blobby:req:cli.progress+2/test]
     #[test]
     fn bars_count_bytes_and_files() {
         let bar = styled_bar();

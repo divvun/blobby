@@ -1,6 +1,6 @@
 schema_version 7
 
-last_sync_at 2026-12-10T10:26:08.937356Z
+last_sync_at 2026-12-10T13:37:20.923436Z
 
 rule_versions (
     {id access.cache, version 0}
@@ -19,7 +19,7 @@ rule_versions (
     {id cli.ls, version 0}
     {id cli.manifest.download, version 0}
     {id cli.manifest.write, version 0}
-    {id cli.progress, version 1}
+    {id cli.progress, version 2}
     {id cli.quiet, version 0}
     {id cli.read-link, version 0}
     {id cli.rm, version 0}
@@ -248,20 +248,14 @@ impl_evidence (
         {id cli.manifest.write, version 0}
     )}
     {id cli.progress, covered_rules (
-        cli.progress
         cli.quiet
         cli.upload.dry-run
-        storage.blobs.progress
     ), covered_claims (
-        {impl_name main, rule cli.progress}
         {impl_name main, rule cli.quiet}
         {impl_name main, rule cli.upload.dry-run}
-        {impl_name main, rule storage.blobs.progress}
     ), rule_versions_seen (
-        {id cli.progress, version 0}
         {id cli.quiet, version 0}
         {id cli.upload.dry-run, version 0}
-        {id storage.blobs.progress, version 0}
     )}
     {id cli.progress-detail, covered_rules (
         cli.progress
@@ -274,7 +268,7 @@ impl_evidence (
         {impl_name main, rule storage.blobs.progress}
         {impl_name main, rule storage.blobs.upload}
     ), rule_versions_seen (
-        {id cli.progress, version 1}
+        {id cli.progress, version 2}
         {id cli.upload.send, version 1}
         {id storage.blobs.progress, version 1}
         {id storage.blobs.upload, version 1}
@@ -295,13 +289,10 @@ impl_evidence (
     )}
     {id cli.upload, covered_rules (
         cli.upload.plan
-        cli.upload.send
     ), covered_claims (
         {impl_name main, rule cli.upload.plan}
-        {impl_name main, rule cli.upload.send}
     ), rule_versions_seen (
         {id cli.upload.plan, version 0}
-        {id cli.upload.send, version 0}
     )}
     {id cli.upload-renewal, covered_rules (
         cli.upload.renew
@@ -368,7 +359,6 @@ impl_evidence (
         storage.blobs.delete
         storage.blobs.download
         storage.blobs.list
-        storage.blobs.upload
     ), covered_claims (
         {impl_name main, rule storage.blobs}
         {impl_name main, rule storage.blobs.addressing}
@@ -376,7 +366,6 @@ impl_evidence (
         {impl_name main, rule storage.blobs.delete}
         {impl_name main, rule storage.blobs.download}
         {impl_name main, rule storage.blobs.list}
-        {impl_name main, rule storage.blobs.upload}
     ), rule_versions_seen (
         {id storage.blobs, version 0}
         {id storage.blobs.addressing, version 0}
@@ -384,7 +373,6 @@ impl_evidence (
         {id storage.blobs.delete, version 0}
         {id storage.blobs.download, version 0}
         {id storage.blobs.list, version 0}
-        {id storage.blobs.upload, version 0}
     )}
     {id storage.sas, covered_rules (
         storage.account
@@ -413,13 +401,10 @@ impl_evidence (
     )}
     {id web.browse, covered_rules (
         storage.blobs.list-level
-        web.browse
     ), covered_claims (
         {impl_name main, rule storage.blobs.list-level}
-        {impl_name main, rule web.browse}
     ), rule_versions_seen (
         {id storage.blobs.list-level, version 0}
-        {id web.browse, version 0}
     )}
     {id web.login, covered_rules (
         web
@@ -452,13 +437,10 @@ impl_evidence (
     )}
     {id web.playback, covered_rules (
         storage.sas.blob-read-link
-        web.playback
     ), covered_claims (
         {impl_name main, rule storage.sas.blob-read-link}
-        {impl_name main, rule web.playback}
     ), rule_versions_seen (
         {id storage.sas.blob-read-link, version 0}
-        {id web.playback, version 0}
     )}
 )
 
