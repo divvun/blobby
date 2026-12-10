@@ -15,6 +15,30 @@ handles the audio itself, and tools such as azcopy, rclone, and DVC work with th
 | [`blobby-azure`](crates/blobby-azure) | Signed container links and blob calls against Azure Blob Storage |
 | [`blobby-server`](crates/blobby-server) | The server: GitHub login, team permissions, and link signing; see [`blobby.example.styx`](blobby.example.styx) for its configuration |
 | [`blobby-cli`](crates/blobby-cli) | The `blobby` command people and scripts use |
+| [`blobby-test-support`](crates/blobby-test-support) | Stand-ins for GitHub and connections to the Docker test services, for tests and local trials; never published |
+
+## Trying it on your own machine
+
+`scripts/dev.sh` runs the whole server locally against throwaway PostgreSQL and Azurite
+containers, with a stand-in for GitHub that approves every sign-in, so no GitHub App or Azure
+account is needed. It needs Docker.
+
+```sh
+scripts/dev.sh                    # a member of the `sme` team
+BLOBBY_DEV_ADMIN=1 scripts/dev.sh # an administrator, who may also delete
+```
+
+Open <http://localhost:8080/> in Chrome or Firefox and sign in, or in another terminal:
+
+```sh
+cargo install --path crates/blobby-cli
+export BLOBBY_CONFIG_DIR="$(mktemp -d)"  # keeps this session apart from any real one
+blobby login --server http://localhost:8080
+blobby upload sme ~/recordings --to trial
+```
+
+The stores are `sme`, which the user may use, and `smj`, which only an administrator may.
+Ctrl-C stops the server and removes the containers and everything stored in them.
 
 ## Signing in
 

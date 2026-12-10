@@ -75,6 +75,20 @@ children (
                     }
                 )
             }
+
+            {
+                id infra.dev
+                title "Run blobby locally against Docker and a stand-in GitHub, to try it by hand"
+                deps (infra.docker web.paths cli.progress-detail)
+                log (
+                    {
+                        at 2026-12-10T13:40:16.551187Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
+            }
         )
     }
 

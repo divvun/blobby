@@ -29,6 +29,10 @@ tracing-subscriber.workspace = true
 trapezia = { workspace = true, features = ["github", "poem"] }
 url.workspace = true
 
+[[example]]
+name = "dev"
+test = true
+
 [dev-dependencies]
 blobby-cli.workspace = true
 blobby-test-support.workspace = true

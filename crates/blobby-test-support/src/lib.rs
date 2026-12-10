@@ -32,9 +32,16 @@ type Flow = (LoginBinding, Option<String>);
 pub struct FakeVerifier {
     tokens: Arc<Mutex<HashMap<String, GitHubUser>>>,
     flows: Arc<Mutex<HashMap<String, Flow>>>,
+    authorize: Option<Url>,
 }
 
 impl FakeVerifier {
+    /// Sends browsers to `authorize`, with the login's `state` added, instead of to `github.test`.
+    pub fn authorizing_at(mut self, authorize: Url) -> Self {
+        self.authorize = Some(authorize);
+        self
+    }
+
     pub fn issue(&self, token: &str, user: &GitHubUser) {
         self.tokens
             .lock()
@@ -56,10 +63,11 @@ impl BrowserLogin for FakeVerifier {
             .lock()
             .unwrap()
             .insert(state.clone(), (*binding, context));
-        Ok(Url::parse(&format!(
-            "https://github.test/login/oauth/authorize?state={state}"
-        ))
-        .unwrap())
+        let mut authorize = self.authorize.clone().unwrap_or_else(|| {
+            Url::parse("https://github.test/login/oauth/authorize").expect("a valid URL")
+        });
+        authorize.query_pairs_mut().append_pair("state", &state);
+        Ok(authorize)
     }
 
     async fn finish(
@@ -223,6 +231,20 @@ mod tests {
             verifier.finish(&state, "never-issued", &mine).await,
             Err(LoginError::InvalidToken)
         ));
+
+        let local = Url::parse("http://localhost:8080/dev/github/login/oauth/authorize").unwrap();
+        let verifier = verifier.authorizing_at(local);
+        let authorize = verifier.start(&mine, None).await.unwrap();
+        assert!(
+            authorize
+                .as_str()
+                .starts_with("http://localhost:8080/dev/github/login/oauth/authorize?state=")
+        );
+        let state = state_of(&authorize);
+        assert_eq!(
+            verifier.finish(&state, "code", &mine).await.unwrap().0,
+            user
+        );
     }
 
     #[tokio::test]
