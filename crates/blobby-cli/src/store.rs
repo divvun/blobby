@@ -2,10 +2,14 @@
 
 use std::io::Write;
 
+use blobby_azure::{BlobInfo, Blobs};
 use blobby_core::{BlobPath, StoreName};
 use url::Url;
 
-use crate::{CliError, SignedIn};
+use crate::{
+    CliError, SignedIn,
+    transfer::{ReadLink, stored_at},
+};
 
 /// How `blobby token` prints a read link.
 // [spec:blobby:req:cli.token]
@@ -83,9 +87,58 @@ pub async fn rm(
     Ok(())
 }
 
+// [spec:blobby:req:cli.ls]
+pub fn listing_line(blob: &BlobInfo) -> String {
+    let hash = blob
+        .blake3
+        .map_or_else(|| "-".to_owned(), |hash| hash.to_string());
+    let name = match BlobPath::parse(&blob.name) {
+        Ok(_) => blob.name.clone(),
+        Err(_) => format!("{:?}", blob.name),
+    };
+    format!("{hash} {} {name}", blob.size)
+}
+
+// [spec:blobby:req:cli.ls]
+pub async fn ls(
+    signed_in: &SignedIn,
+    store: &StoreName,
+    paths: &[BlobPath],
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let link = ReadLink::new(signed_in, store);
+    for blob in stored_at(&Blobs::default(), &link, paths).await? {
+        writeln!(out, "{}", listing_line(&blob))?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use blobby_core::Blake3Hash;
+
     use super::*;
+
+    // [spec:blobby:req:cli.ls/test]
+    #[test]
+    fn listing_lines_match_manifest_entries() {
+        let hash = Blake3Hash::of_reader(&b"take"[..]).unwrap();
+        let line = |name: &str, blake3| {
+            listing_line(&BlobInfo {
+                name: name.to_owned(),
+                size: 4,
+                blake3,
+            })
+        };
+        assert_eq!(
+            line("takes/one.wav", Some(hash)),
+            format!("{hash} 4 takes/one.wav")
+        );
+        assert_eq!(line("čállin 1.wav", None), "- 4 čállin 1.wav");
+        assert_eq!(line("a\\b//c", None), r#"- 4 "a\\b//c""#);
+        assert_eq!(line("evil\n- 0 fake", None), r#"- 4 "evil\n- 0 fake""#);
+    }
 
     // [spec:blobby:req:cli.token/test]
     #[test]

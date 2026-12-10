@@ -16,6 +16,7 @@ rule_versions (
     {id cli.login.device, version 0}
     {id cli.login.exchange, version 0}
     {id cli.logout, version 0}
+    {id cli.ls, version 0}
     {id cli.read-link, version 0}
     {id cli.rm, version 0}
     {id cli.server, version 0}
@@ -212,6 +213,13 @@ impl_evidence (
         {id cli.logout, version 0}
         {id cli.server, version 0}
         {id cli.session.file, version 0}
+    )}
+    {id cli.ls, covered_rules (
+        cli.ls
+    ), covered_claims (
+        {impl_name main, rule cli.ls}
+    ), rule_versions_seen (
+        {id cli.ls, version 0}
     )}
     {id cli.rm, covered_rules (
         cli.rm

@@ -309,3 +309,61 @@ async fn downloads_check_hashes_and_never_replace_files() {
             .contains(&row("read_link", Some("sme"), None))
     );
 }
+
+// [spec:blobby:req:cli.ls/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn ls_lists_hashes_sizes_and_paths_in_order() {
+    let blobby = blobby().await;
+    blobby.put(&path("takes/one.wav"), b"take one").await;
+    blobby.put(&path("takes/2026/two.wav"), b"take two!").await;
+    blobby.put(&path("takesmore.wav"), b"x").await;
+    blobby.put_recording(&path("old.wav"), b"old", None).await;
+    let cli = Cli::new(&blobby, "speech-sme", &github_user()).await;
+    let sme = name("sme");
+    let hash = |contents: &[u8]| Blake3Hash::of_reader(contents).unwrap();
+
+    let mut out = Vec::new();
+    store::ls(&cli.signed_in, &sme, &[path("takes")], &mut out)
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!(
+            "{} 9 takes/2026/two.wav\n{} 8 takes/one.wav\n",
+            hash(b"take two!"),
+            hash(b"take one")
+        )
+    );
+
+    let mut out = Vec::new();
+    store::ls(&cli.signed_in, &sme, &[], &mut out)
+        .await
+        .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let paths: Vec<&str> = out
+        .lines()
+        .map(|line| line.rsplit(' ').next().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "old.wav",
+            "takes/2026/two.wav",
+            "takes/one.wav",
+            "takesmore.wav"
+        ]
+    );
+    assert!(out.starts_with("- 3 old.wav\n"));
+
+    let mut out = Vec::new();
+    let missing = store::ls(
+        &cli.signed_in,
+        &sme,
+        &[path("takes"), path("gone")],
+        &mut out,
+    )
+    .await;
+    assert!(matches!(&missing, Err(CliError::NothingAt(at)) if at.as_str() == "gone"));
+    assert!(out.is_empty());
+}

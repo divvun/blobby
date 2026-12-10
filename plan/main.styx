@@ -390,7 +390,18 @@ children (
             {
                 id cli.ls
                 title "List a store's files with sizes and hashes"
+                implements {
+                    main ([spec:blobby:req:cli.ls])
+                }
                 deps (cli.token storage.blobs)
+                log (
+                    {
+                        at 2026-12-10T12:49:14.009911Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {

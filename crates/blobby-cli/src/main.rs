@@ -36,6 +36,12 @@ enum Command {
         #[arg(long, value_enum, default_value_t)]
         format: LinkFormat,
     },
+    /// List files and folders, or a whole store, with each file's BLAKE3 hash and size
+    Ls {
+        store: StoreName,
+        /// Files and folders to list; the whole store when none is named
+        paths: Vec<BlobPath>,
+    },
     /// Download files and folders, or a whole store, checking each file's BLAKE3 hash
     Download {
         store: StoreName,
@@ -68,6 +74,10 @@ async fn run(args: Args) -> Result<(), CliError> {
         Command::Token { store, format } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             store::token(&signed_in, &store, format, &mut io::stdout(), &mut out).await
+        }
+        Command::Ls { store, paths } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            store::ls(&signed_in, &store, &paths, &mut io::stdout()).await
         }
         Command::Download { store, paths, to } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
