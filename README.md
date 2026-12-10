@@ -29,6 +29,21 @@ on macOS), or in `BLOBBY_CONFIG_DIR` when that is set. `blobby logout` ends it.
 
 The server's GitHub App must have **Enable Device Flow** turned on in its settings.
 
+## Uploading
+
+```sh
+blobby upload sme ~/recordings/takes --to 2026
+```
+
+This uploads every file below `takes` as `2026/takes/<path below it>`. Files and directories
+whose names start with `.`, and symbolic links, are left out. Every path is worked out before
+anything is sent, so a name that cannot be used in a store, or two files that would get the same
+path, stop the upload before it starts. Each file's BLAKE3 hash is recorded with it.
+
+Nothing stored is ever replaced. A file already stored with the same hash is skipped, so an
+interrupted upload can be run again; one stored with different contents is reported. Only an
+administrator can delete a file to make room for a corrected one.
+
 ## Listing and downloading
 
 ```sh

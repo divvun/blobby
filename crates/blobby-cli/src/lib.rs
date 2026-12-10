@@ -5,6 +5,7 @@ pub mod device;
 pub mod session;
 pub mod store;
 pub mod transfer;
+pub mod upload;
 
 use std::io::Write;
 
@@ -43,6 +44,19 @@ pub enum CliError {
     NothingAt(BlobPath),
     #[error(transparent)]
     Blob(#[from] blobby_azure::BlobError),
+    #[error("could not read {}: {source}", path.display())]
+    Local {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{} cannot be named in a store: blobby paths are UTF-8, at most 64 segments and 1,024 bytes, with no `\\` or control characters", .0.display())]
+    Unnamable(std::path::PathBuf),
+    #[error("{} and {} would both be uploaded as {path}", first.display(), second.display())]
+    SamePath {
+        path: BlobPath,
+        first: std::path::PathBuf,
+        second: std::path::PathBuf,
+    },
     #[error("{failed} of {total} files failed")]
     Incomplete { failed: usize, total: usize },
     #[error("could not delete {path}")]

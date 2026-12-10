@@ -22,6 +22,8 @@ rule_versions (
     {id cli.server, version 0}
     {id cli.session.file, version 0}
     {id cli.token, version 0}
+    {id cli.upload.plan, version 0}
+    {id cli.upload.send, version 0}
     {id config, version 0}
     {id config.secrets, version 0}
     {id config.validation, version 0}
@@ -234,6 +236,16 @@ impl_evidence (
         {impl_name main, rule cli.token}
     ), rule_versions_seen (
         {id cli.token, version 0}
+    )}
+    {id cli.upload, covered_rules (
+        cli.upload.plan
+        cli.upload.send
+    ), covered_claims (
+        {impl_name main, rule cli.upload.plan}
+        {impl_name main, rule cli.upload.send}
+    ), rule_versions_seen (
+        {id cli.upload.plan, version 0}
+        {id cli.upload.send, version 0}
     )}
     {id core.api, covered_rules (
         api

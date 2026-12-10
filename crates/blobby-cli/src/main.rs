@@ -5,7 +5,7 @@ use blobby_cli::{
     session::SessionStore,
     signed_in,
     store::{self, LinkFormat},
-    transfer,
+    transfer, upload,
 };
 use blobby_core::{BlobPath, StoreName};
 use clap::{Parser, Subcommand};
@@ -41,6 +41,17 @@ enum Command {
         store: StoreName,
         /// Files and folders to list; the whole store when none is named
         paths: Vec<BlobPath>,
+    },
+    /// Upload files and directories, never replacing a stored file
+    Upload {
+        store: StoreName,
+        /// Files and directories to upload; files and directories below a directory whose names
+        /// start with `.` are left out
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// The folder in the store to upload into
+        #[arg(long)]
+        to: Option<BlobPath>,
     },
     /// Download files and folders, or a whole store, checking each file's BLAKE3 hash
     Download {
@@ -78,6 +89,10 @@ async fn run(args: Args) -> Result<(), CliError> {
         Command::Ls { store, paths } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             store::ls(&signed_in, &store, &paths, &mut io::stdout()).await
+        }
+        Command::Upload { store, files, to } => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            upload::upload(&signed_in, &store, &files, to.as_ref(), &mut out).await
         }
         Command::Download { store, paths, to } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;

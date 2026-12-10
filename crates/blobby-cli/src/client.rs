@@ -2,6 +2,7 @@ use blobby_core::{
     BlobPath, StoreName,
     api::{
         ApiError, Endpoints, ErrorCode, LinkResponse, ServerInfo, SessionRequest, SessionResponse,
+        UploadRequest,
     },
 };
 use reqwest::{RequestBuilder, StatusCode};
@@ -111,5 +112,16 @@ impl Client {
         self.send(self.http.delete(self.endpoints.file(store, path)))
             .await
             .map(drop)
+    }
+
+    // [spec:blobby:req:cli.upload.send]
+    pub async fn upload_link(
+        &self,
+        store: &StoreName,
+        path: &BlobPath,
+    ) -> Result<LinkResponse, ClientError> {
+        let request = UploadRequest { path: path.clone() };
+        self.json(self.http.post(self.endpoints.uploads(store)).json(&request))
+            .await
     }
 }

@@ -8,6 +8,7 @@ use blobby_cli::{
     signed_in,
     store::{self, LinkFormat},
     transfer::download,
+    upload::upload,
 };
 use blobby_core::{Blake3Hash, BlobPath, StoreName, api::ErrorCode};
 use jiff::{SignedDuration, Timestamp};
@@ -366,4 +367,98 @@ async fn ls_lists_hashes_sizes_and_paths_in_order() {
     .await;
     assert!(matches!(&missing, Err(CliError::NothingAt(at)) if at.as_str() == "gone"));
     assert!(out.is_empty());
+}
+
+// [spec:blobby:req:cli.upload.send/test]
+// [spec:blobby:req:cli.upload.plan/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn uploads_record_hashes_and_never_replace_files() {
+    let blobby = blobby().await;
+    let dir = tempfile::tempdir().unwrap();
+    let takes = dir.path().join("takes");
+    let named = [takes.clone()];
+    std::fs::create_dir_all(takes.join("2026")).unwrap();
+    std::fs::write(takes.join("one.wav"), b"take one").unwrap();
+    std::fs::write(takes.join("2026/two.wav"), vec![7; 3 * 1024 * 1024]).unwrap();
+    std::fs::write(takes.join(".DS_Store"), b"junk").unwrap();
+    let user = github_user();
+    let cli = Cli::new(&blobby, "speech-sme", &user).await;
+    let sme = name("sme");
+    let batch = path("batch");
+
+    let mut notes = Vec::new();
+    upload(&cli.signed_in, &sme, &named, Some(&batch), &mut notes)
+        .await
+        .unwrap();
+    let notes = String::from_utf8(notes).unwrap();
+    assert!(notes.contains(".DS_Store, which is hidden"), "{notes}");
+    assert!(
+        notes.ends_with("2 uploaded, 0 already there, 0 failed\n"),
+        "{notes}"
+    );
+    let mut listed = Vec::new();
+    store::ls(&cli.signed_in, &sme, &[], &mut listed)
+        .await
+        .unwrap();
+    let hash = |contents: &[u8]| Blake3Hash::of_reader(contents).unwrap();
+    assert_eq!(
+        String::from_utf8(listed).unwrap(),
+        format!(
+            "{} 3145728 batch/takes/2026/two.wav\n{} 8 batch/takes/one.wav\n",
+            hash(&vec![7; 3 * 1024 * 1024]),
+            hash(b"take one")
+        )
+    );
+
+    let mut notes = Vec::new();
+    upload(&cli.signed_in, &sme, &named, Some(&batch), &mut notes)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8(notes)
+            .unwrap()
+            .ends_with("0 uploaded, 2 already there, 0 failed\n")
+    );
+
+    std::fs::write(takes.join("one.wav"), b"take one, edited").unwrap();
+    let mut notes = Vec::new();
+    let conflict = upload(&cli.signed_in, &sme, &named, Some(&batch), &mut notes).await;
+    assert!(
+        matches!(
+            conflict,
+            Err(CliError::Incomplete {
+                failed: 1,
+                total: 2
+            })
+        ),
+        "{conflict:?}"
+    );
+    assert!(String::from_utf8(notes).unwrap().contains("never replaced"));
+    let mut fetched = Vec::new();
+    blobby_azure::Blobs::default()
+        .download(
+            &blobby_cli::transfer::ReadLink::new(&cli.signed_in, &sme)
+                .url()
+                .await
+                .unwrap(),
+            &path("batch/takes/one.wav"),
+            &mut fetched,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fetched, b"take one");
+
+    let refused = upload(&cli.signed_in, &name("smj"), &named, None, &mut Vec::new()).await;
+    assert!(
+        matches!(&refused, Err(CliError::Client(error)) if error.code() == Some(ErrorCode::Forbidden)),
+        "{refused:?}"
+    );
+    let uploads = blobby
+        .audited(&user.login)
+        .await
+        .into_iter()
+        .filter(|(action, ..)| action == "upload_link")
+        .count();
+    assert_eq!(uploads, 2, "conflicts are refused before a link is given");
 }

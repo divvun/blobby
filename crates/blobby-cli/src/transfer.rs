@@ -117,7 +117,7 @@ fn writing(path: &Path) -> impl FnOnce(io::Error) -> FetchError + '_ {
     }
 }
 
-async fn hash_of(file: &Path) -> io::Result<Blake3Hash> {
+pub(crate) async fn hash_of(file: &Path) -> io::Result<Blake3Hash> {
     let file = file.to_owned();
     tokio::task::spawn_blocking(move || Blake3Hash::of_reader(std::fs::File::open(file)?))
         .await

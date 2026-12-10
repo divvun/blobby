@@ -407,7 +407,18 @@ children (
             {
                 id cli.upload
                 title "Upload files and directories without overwriting, recording blake3 hashes"
+                implements {
+                    main ([spec:blobby:req:cli.upload.plan] [spec:blobby:req:cli.upload.send])
+                }
                 deps (cli.token storage.blobs)
+                log (
+                    {
+                        at 2026-12-10T12:50:29.604738Z
+                        author "brendan@necessary.nu"
+                        kind @status
+                        text "Todo → Doing (nplan start)"
+                    }
+                )
             }
 
             {
