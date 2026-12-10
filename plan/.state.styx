@@ -37,7 +37,25 @@ derived_priorities (
 
 assertions (
     {id infra.workspace, kind @complete, author "brendan@necessary.nu", at 2026-12-10T09:50:59.456322Z}
-    {id core.names, kind @doing, author "brendan@necessary.nu", at 2026-12-10T09:50:59.551386Z}
+)
+
+impl_evidence (
+    {id core.names, covered_rules (
+        names
+        names.blob-path
+        names.local-path
+        names.store
+    ), covered_claims (
+        {impl_name main, rule names}
+        {impl_name main, rule names.blob-path}
+        {impl_name main, rule names.local-path}
+        {impl_name main, rule names.store}
+    ), rule_versions_seen (
+        {id names, version 0}
+        {id names.blob-path, version 0}
+        {id names.local-path, version 0}
+        {id names.store, version 0}
+    )}
 )
 
 onboarding {kind @init, phase 4}
