@@ -1,0 +1,103 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blobby
+  namespace: blobby
+  labels:
+    app: blobby
+  annotations:
+    # The Secrets keep their names when they change, unlike the ConfigMap.
+    reloader.stakater.com/auto: "true"
+spec:
+  revisionHistoryLimit: 2
+  # Sessions and the audit record are in postgres-db and the files in Azure,
+  # so a replica holds nothing of its own; one is enough.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: blobby
+  template:
+    metadata:
+      labels:
+        app: blobby
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: api.giellalt.org/cluster
+                    operator: In
+                    values: ["primary"]
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      # ghcr.io's packages are private unless made public; see README.md,
+      # "Pulling the image".
+      imagePullSecrets:
+        - name: ghcr-secret
+      containers:
+        - name: blobby
+          image: ghcr.io/divvun/blobby
+          args: ["/etc/blobby/blobby.styx"]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: RUST_LOG
+              value: info
+          # The one route that needs neither a session nor GitHub nor storage.
+          livenessProbe:
+            httpGet:
+              path: /api/v1/info
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/v1/info
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/blobby
+              readOnly: true
+            - name: secrets
+              mountPath: /run/secrets/blobby
+              readOnly: true
+          # It signs links and draws pages; the files go between clients and
+          # Azure without passing through it.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: blobby-config
+        # One Secret per thing replaced on its own: nobody outside Argo CD can
+        # decrypt them, so changing one value means encrypting its file anew.
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: blobby-database-url
+              - secret:
+                  name: blobby-azure-key
+              - secret:
+                  name: blobby-github

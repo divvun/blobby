@@ -1,0 +1,30 @@
+# blobby at data.giellalt.org, in the Divvun k0s cluster. Argo CD renders this
+# directory through the blobby Application in divvun/k8s-config, which also
+# pins the image by digest; README.md here is the operator's runbook.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# No top-level `namespace:`: the IngressRoute lands in traefik-system, so
+# every resource names its own. The blobby namespace, with its baseline
+# network policy, belongs to k8s-config's security/baseline.
+resources:
+  - deployment.yaml
+  - service.yaml
+  - ingressroute.yaml
+
+# The name carries a hash of the contents, so editing blobby.styx rolls the
+# deployment.
+configMapGenerator:
+  - name: blobby-config
+    namespace: blobby
+    files:
+      - blobby.styx
+
+# The database URL, storage key and GitHub App's secrets, SOPS-encrypted to
+# k8s-config's age key, since postgres-db reads the same database password
+# from k8s-config; Argo CD's repo-server decrypts them with KSOPS.
+generators:
+  - secrets/secret-generator.yaml
+
+images:
+  - name: ghcr.io/divvun/blobby

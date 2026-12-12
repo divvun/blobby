@@ -1,0 +1,28 @@
+// blobby-server at https://data.giellalt.org. The secrets are the keys of the
+// Secrets in secrets/, mounted together at /run/secrets/blobby.
+
+listen 0.0.0.0:8080
+public_url https://data.giellalt.org
+
+link_lifetime_minutes 60
+
+database_url_file /run/secrets/blobby/database-url
+
+// Every container in the account is a store.
+azure {
+    account giellaltcntr
+    key_file /run/secrets/blobby/azure-key
+}
+
+github {
+    // divvun-blobby's client ID and its installation on giellalt. The App ID is not used.
+    client_id Iv23li0wolBscYqimHkG
+    client_secret_file /run/secrets/blobby/github-client-secret
+    private_key_file /run/secrets/blobby/github-app.pem
+    installation_id 191710284
+    org giellalt
+    // Members read and upload in every store.
+    access_team blob-access
+    // Members also delete files, and create and remove stores.
+    admin_team blob-admins
+}

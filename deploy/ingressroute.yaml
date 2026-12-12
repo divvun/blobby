@@ -1,0 +1,24 @@
+# Every request through CrowdSec's bans (crowdsec-auth, in k8s-config's
+# ingress/bouncer-middleware.yaml), as on every site. The certificate is
+# k8s-config's (certs/data-giellalt-cert.yaml).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: blobby-https
+  namespace: traefik-system
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`data.giellalt.org`)
+      kind: Rule
+      middlewares:
+        - name: crowdsec-auth
+          namespace: traefik-system
+      services:
+        - name: blobby
+          namespace: blobby
+          port: 8080
+          passHostHeader: true
+  tls:
+    secretName: data-giellalt-tls

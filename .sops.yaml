@@ -1,0 +1,7 @@
+# SOPS encrypts the deployment's Secrets to divvun/k8s-config's age key,
+# whose private half only Argo CD's repo-server holds; it decrypts them with
+# KSOPS when it renders deploy/. deploy/README.md says how to make each.
+creation_rules:
+  - path_regex: deploy/secrets/[^/]+\.sops\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    age: age14fu66qxkudd39phlfeapw0qt9e7etrmwqczhmmzw70zj4y77g5aqn429hx
