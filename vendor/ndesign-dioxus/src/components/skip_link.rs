@@ -12,7 +12,7 @@ pub fn SkipLink(label: String, url: String, #[props(default)] onpress: Option<Ev
         a {
             class: "{class}",
             href: url,
-            onclick: move |evt| {
+            onclick: move |_| {
                 if let Some(handler) = onpress {
                     handler.call(());
                 }

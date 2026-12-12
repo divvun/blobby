@@ -56,6 +56,20 @@ pub fn nd_tracks_css(tracks: &[NdTrack]) -> String {
         .join(" ")
 }
 
+/// The value of the scope's `data-nd-track-grid` wrapper: `shared` when any
+/// track is content-sized, so every line lays out on the wrapper's one grid,
+/// and `lines` otherwise, each line its own grid.
+#[must_use]
+pub fn nd_tracks_grid(tracks: &[NdTrack]) -> &'static str {
+    let shared = tracks.iter().any(|track| {
+        matches!(
+            track,
+            NdTrack::Auto | NdTrack::HideBelow { track: NdTrackSize::Auto, .. }
+        )
+    });
+    if shared { "shared" } else { "lines" }
+}
+
 /// Scoped `@container` CSS rules for any `HideBelow` tracks (SSR- and CSR-safe).
 #[must_use]
 pub fn nd_tracks_rules(scope_id: &str, tracks: &[NdTrack], prefix: &str) -> String {
@@ -91,7 +105,7 @@ pub fn nd_tracks_rules(scope_id: &str, tracks: &[NdTrack], prefix: &str) -> Stri
         let max_rem = f32::from(bp.saturating_sub(1)) / 16.0;
         let template = if visible.is_empty() { "none".to_owned() } else { visible.join(" ") };
         rules.push(format!(
-            "@container (max-width: {max_rem}rem) {{ {scope_sel} [data-nd-track-line] {{ {var_name}: {template}; }} {} {{ display: none; }} }}",
+            "@container (max-width: {max_rem}rem) {{ {scope_sel} > [data-nd-track-grid], {scope_sel} [data-nd-track-line] {{ {var_name}: {template}; }} {} {{ display: none; }} }}",
             hidden.join(", ")
         ));
     }

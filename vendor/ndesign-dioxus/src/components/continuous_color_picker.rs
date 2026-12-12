@@ -100,11 +100,7 @@ pub fn ContinuousColorPicker(label: String, #[props(default)] space: ContinuousC
     let mut nd_alpha_track_gesture_element = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut nd_alpha_track_gesture_active = use_signal(|| false);
     let nd_channel_max = channel_max.clamp(1, 100);
-    let nd_saturation = (saturation.clamp(0, 100)).clamp(0, nd_channel_max.max(0));
-    let nd_value = (value.clamp(0, 100)).clamp(0, nd_channel_max.max(0));
     let nd_hue_max = hue_max.clamp(1, 360);
-    let nd_hue = (hue.clamp(0, 360)).clamp(0, nd_hue_max.max(0));
-    let nd_alpha = (alpha.clamp(0, 100)).clamp(0, nd_channel_max.max(0));
     let hint_node = hint.as_ref().map(|nd_present_text| rsx! {
         span { id: "{id}-hint", class: "nd-continuous-color-picker__hint", "{nd_present_text}" }
     });

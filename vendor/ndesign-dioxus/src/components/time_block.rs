@@ -58,8 +58,6 @@ pub fn TimeBlock(title: String, #[props(default)] meta: Option<String>, #[props(
     }
     let nd_duration = duration.max(0);
     let nd_span = span.max(1);
-    let nd_step = step.max(1);
-    let nd_start_min = start_min.max(0);
     let nd_frac_duration_span = if nd_span > 0 { (nd_duration as f64 / nd_span as f64).clamp(0.0, 1.0) } else { 0.0 };
     let meta_node = meta.as_ref().map(|nd_present_text| rsx! {
         span { class: "nd-time-block__meta", "{nd_present_text}" }

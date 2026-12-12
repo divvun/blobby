@@ -1,7 +1,7 @@
 {
   "generator": "ndesign 0.1.0",
   "target": "dioxus",
-  "revision": "45e79b6990a98abaf2a3526915d026249219726d",
+  "revision": "9e79c61714593a308bfe090913105004ebffc56a",
   "dirty": false,
   "themes": [
     "borealium"

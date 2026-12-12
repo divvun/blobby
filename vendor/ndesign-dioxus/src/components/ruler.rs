@@ -122,8 +122,8 @@ pub fn Ruler(label: String, #[props(default)] orientation: RulerOrientation, #[p
                     if disabled { return; }
                     let Some((start_x, start_y, value_x, _value_y)) = nd_strip_gesture_delta() else { return; };
                     let point = evt.client_coordinates();
-                    let nd_displacement = if (orientation == RulerOrientation::Horizontal) { start_y - point.y } else { point.x - start_x };
-                    let nd_displacement = if (orientation == RulerOrientation::Horizontal) { -nd_displacement } else { nd_displacement };
+                    let nd_displacement = if orientation == RulerOrientation::Horizontal { start_y - point.y } else { point.x - start_x };
+                    let nd_displacement = if orientation == RulerOrientation::Horizontal { -nd_displacement } else { nd_displacement };
                     let nd_min: i64 = -9223372036854775808;
                     let nd_max: i64 = (9223372036854775807i64).max(nd_min);
                     let next = value_x.saturating_add(((nd_displacement) * 1f64).round() as i64).clamp(nd_min, nd_max);

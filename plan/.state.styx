@@ -114,6 +114,7 @@ derived_priorities (
     {id web.login, priority 4, derived_at 2026-12-10T09:49:23.993996Z}
     {id web.paths, priority 8, derived_at 2026-12-10T13:06:51.469884Z}
     {id web.playback, priority 6, derived_at 2026-12-10T09:49:23.993996Z}
+    {id web.tables, priority 11, derived_at 2026-12-12T01:46:37.913854Z}
 )
 
 assertions (

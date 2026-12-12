@@ -149,15 +149,15 @@ pub fn Splitter(label: String, #[props(default = 35)] value: i64, value_label: S
             aria_valuemin: "{0}",
             aria_valuemax: "{100}",
             aria_valuetext: "{value_label}",
-            aria_orientation: if (orientation == SplitterOrientation::Vertical) { "vertical" } else { "horizontal" },
+            aria_orientation: if orientation == SplitterOrientation::Vertical { "vertical" } else { "horizontal" },
             aria_label: "{label}",
             tabindex: if disabled { "-1" } else { "0" },
             aria_disabled: "{disabled}",
             onkeydown: move |evt| {
                 if disabled { return; }
                 let next = match evt.key() {
-                    key if key == (if (orientation == SplitterOrientation::Vertical) { if (orientation == SplitterOrientation::Vertical) { Key::ArrowDown } else { Key::ArrowUp } } else { if (orientation == SplitterOrientation::Vertical) { Key::ArrowLeft } else { Key::ArrowRight } }) => Some(nd_value + 1),
-                    key if key == (if (orientation == SplitterOrientation::Vertical) { if (orientation == SplitterOrientation::Vertical) { Key::ArrowUp } else { Key::ArrowDown } } else { if (orientation == SplitterOrientation::Vertical) { Key::ArrowRight } else { Key::ArrowLeft } }) => Some(nd_value - 1),
+                    key if key == (if orientation == SplitterOrientation::Vertical { if orientation == SplitterOrientation::Vertical { Key::ArrowDown } else { Key::ArrowUp } } else { if orientation == SplitterOrientation::Vertical { Key::ArrowLeft } else { Key::ArrowRight } }) => Some(nd_value + 1),
+                    key if key == (if orientation == SplitterOrientation::Vertical { if orientation == SplitterOrientation::Vertical { Key::ArrowUp } else { Key::ArrowDown } } else { if orientation == SplitterOrientation::Vertical { Key::ArrowRight } else { Key::ArrowLeft } }) => Some(nd_value - 1),
                     Key::Home => Some(0),
                     Key::End => Some(100),
                     _ => None,
@@ -181,8 +181,8 @@ pub fn Splitter(label: String, #[props(default = 35)] value: i64, value_label: S
                     if disabled { return; }
                     let Some((start_x, start_y, value_x, _value_y)) = nd_handle_gesture_delta() else { return; };
                     let point = evt.client_coordinates();
-                    let nd_displacement = if (orientation == SplitterOrientation::Vertical) { start_y - point.y } else { point.x - start_x };
-                    let nd_displacement = if (orientation == SplitterOrientation::Vertical) { -nd_displacement } else { nd_displacement };
+                    let nd_displacement = if orientation == SplitterOrientation::Vertical { start_y - point.y } else { point.x - start_x };
+                    let nd_displacement = if orientation == SplitterOrientation::Vertical { -nd_displacement } else { nd_displacement };
                     let nd_min: i64 = 0;
                     let nd_max: i64 = (100i64).max(nd_min);
                     let next = value_x.saturating_add(((nd_displacement) * 1f64).round() as i64).clamp(nd_min, nd_max);

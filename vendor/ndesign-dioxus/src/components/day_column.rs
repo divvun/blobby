@@ -11,8 +11,6 @@ pub fn DayColumn(day: String, #[props(default)] total: Option<String>, #[props(d
     if today {
         class.push_str(" nd-day-column--today");
     }
-    let nd_step = step.clamp(1, 1440);
-    let nd_span = span.clamp(1, 1440);
     let total_node = total.as_ref().map(|nd_present_text| rsx! {
         span { class: "nd-day-column__total", "{nd_present_text}" }
     });

@@ -106,7 +106,6 @@ impl AlertDensity {
 /// A controlled inline status panel. Web announces mounted content through `role="status"`; native announcement timing remains consumer-owned because it depends on when application state changes, not merely on rendering.
 #[component]
 pub fn Alert(#[props(default)] tone: AlertTone, #[props(default)] treatment: AlertTreatment, #[props(default)] size: AlertSize, #[props(default)] density: AlertDensity, #[props(default = true)] visible: bool, #[props(default = false)] closable: bool, #[props(default)] title: Option<String>, body: String, #[props(default = VNode::empty())] icon: Element, #[props(default = VNode::empty())] action: Element, #[props(default)] onpress: Option<EventHandler<()>>) -> Element {
-    let id = use_hook(|| format!("nd-alert-{}", dioxus::core::current_scope_id().0));
     let mut class = String::from("nd-alert");
     class.push_str(" nd-alert--tone-");
     class.push_str(tone.class_suffix());

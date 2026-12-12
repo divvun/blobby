@@ -52,7 +52,6 @@ impl CodeBlockWrap {
 /// A labelled code surface with an optional language caption and copy request. Copy activation only fires `press`; the consumer owns clipboard access and any copied-state feedback. Plain mono text flows through `code`; consumer-highlighted spans remain consumer-owned slot content.
 #[component]
 pub fn CodeBlock(#[props(default)] code: Option<String>, children: Element, #[props(default)] label: Option<String>, #[props(default)] filename: Option<String>, #[props(default)] language: Option<String>, #[props(default = VNode::empty())] leading: Element, #[props(default = VNode::empty())] trailing: Element, #[props(default = false)] show_line_numbers: bool, #[props(default)] size: CodeBlockSize, #[props(default)] wrap: CodeBlockWrap, #[props(default = false)] copyable: bool, #[props(default)] onpress: Option<EventHandler<()>>) -> Element {
-    let id = use_hook(|| format!("nd-code-block-{}", dioxus::core::current_scope_id().0));
     let mut class = String::from("nd-code-block");
     if show_line_numbers {
         class.push_str(" nd-code-block--show-line-numbers");

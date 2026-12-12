@@ -101,13 +101,9 @@ pub fn NumberField(label: String, #[props(default = 0.0)] value: f64, #[props(de
     }
     let mut nd_scrub_handle_gesture_delta = use_signal(|| Option::<(f64, f64, f64, f64)>::None);
     let nd_value: f64 = if value.is_finite() { value } else { 0.0 };
-    let _ = nd_value;
     let nd_min: f64 = if min.is_finite() { min } else { -1000000000.0 };
-    let _ = nd_min;
     let nd_max: f64 = if max.is_finite() { max } else { 1000000000.0 };
-    let _ = nd_max;
     let nd_step: f64 = if step.is_finite() { step.max(0.0001) } else { 1.0 };
-    let _ = nd_step;
     let mixed_label_node = mixed_text.as_ref().map(|nd_present_text| rsx! {
         span { id: "{id}-mixed-label", class: "nd-number-field__mixed-label", "{nd_present_text}" }
     });

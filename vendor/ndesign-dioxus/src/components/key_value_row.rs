@@ -31,7 +31,6 @@ impl KeyValueRowSize {
 /// Structured key/value input row with an optional Remove action for parameter and binding repeaters. Activation of the built-in Remove trigger fires `press`; row state and removal remain consumer-owned.
 #[component]
 pub fn KeyValueRow(label: String, #[props(default = true)] removable: bool, #[props(default)] remove_label: Option<String>, #[props(default = false)] disabled: bool, #[props(default)] size: KeyValueRowSize, key_input: Element, value_input: Element, #[props(default = VNode::empty())] trailing: Element, #[props(default)] onpress: Option<EventHandler<()>>) -> Element {
-    let id = use_hook(|| format!("nd-key-value-row-{}", dioxus::core::current_scope_id().0));
     let mut class = String::from("nd-key-value-row");
     if removable {
         class.push_str(" nd-key-value-row--removable");

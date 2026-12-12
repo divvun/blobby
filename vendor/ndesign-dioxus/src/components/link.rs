@@ -67,7 +67,7 @@ pub fn Link(content: String, url: String, #[props(default)] size: LinkSize, #[pr
         a {
             class: "{class}",
             href: url,
-            onclick: move |evt| {
+            onclick: move |_| {
                 if let Some(handler) = onpress {
                     handler.call(());
                 }

@@ -34,7 +34,6 @@ impl SecretRevealTone {
 /// One-time credential reveal banner, companion to the write-only `SecretField`. Displays a newly issued token or secret in a selectable monospace strip with a built-in Copy trigger (`press-part copy` firing `press`; clipboard access stays consumer-owned) and an optional `actions` slot for dismissal or follow-up controls. Controlled visibility rides `visible`.
 #[component]
 pub fn SecretReveal(title: String, value: String, #[props(default)] notice: Option<String>, #[props(default)] tone: SecretRevealTone, #[props(default = true)] visible: bool, #[props(default = true)] copyable: bool, #[props(default)] copy_label: Option<String>, #[props(default = VNode::empty())] actions: Element, #[props(default)] onpress: Option<EventHandler<()>>) -> Element {
-    let id = use_hook(|| format!("nd-secret-reveal-{}", dioxus::core::current_scope_id().0));
     let mut class = String::from("nd-secret-reveal");
     class.push_str(" nd-secret-reveal--tone-");
     class.push_str(tone.class_suffix());

@@ -63,9 +63,6 @@ pub fn Carousel(label: String, position_label: String, #[props(default = 0)] pag
     class.push_str(treatment.class_suffix());
     class.push_str(" nd-carousel--density-");
     class.push_str(density.class_suffix());
-    let nd_page_count = page_count.max(0);
-    let nd_slides_to_scroll = slides_to_scroll.max(1);
-    let nd_page = page.max(0);
     rsx! {
         div {
             class: "{class}",

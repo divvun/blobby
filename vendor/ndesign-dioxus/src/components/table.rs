@@ -91,6 +91,7 @@ pub fn Table(label: String, #[props(default = vec![crate::NdTrack::Fill(1), crat
         class.push_str(" nd-table--interactive");
     }
     let nd_tracks_columns = crate::nd_tracks_css(&columns);
+    let nd_track_grid_columns = crate::nd_tracks_grid(&columns);
     let nd_track_scope_columns = format!("{id}-columns");
     let nd_track_rules_columns = crate::nd_tracks_rules(&nd_track_scope_columns, &columns, "nd");
     rsx! {
@@ -110,7 +111,10 @@ pub fn Table(label: String, #[props(default = vec![crate::NdTrack::Fill(1), crat
                 if !nd_track_rules_columns.is_empty() {
                     style { "{nd_track_rules_columns}" }
                 }
-                {children}
+                div {
+                    "data-nd-track-grid": "{nd_track_grid_columns}",
+                    {children}
+                }
             }
         }
     }

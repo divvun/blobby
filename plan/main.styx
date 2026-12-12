@@ -633,6 +633,13 @@ children (
                 }
                 deps (web.design)
             }
+
+            {
+                id web.tables
+                title "Tables whose columns line up and whose corners stay round: re-export ndesign with its shared table grid and clipping Table"
+                kind @fix
+                deps (web.dashboard)
+            }
         )
     }
 )

@@ -93,8 +93,8 @@ pub fn CodeEditor(label: String, #[props(default)] filename: Option<String>, #[p
                                 handler.call(evt.value());
                             }
                         },
-                        rows: if (rows.max(1).max(0) as usize) > 0 || (0usize) > 0 { Some((if (0usize) > 0 { (value.as_deref().unwrap_or("").split('\n').count().max(1)).clamp((rows.max(1).max(0) as usize).max(1), (0usize).max((rows.max(1).max(0) as usize).max(1))) } else { (value.as_deref().unwrap_or("").split('\n').count().max(1)).max((rows.max(1).max(0) as usize).max(1)) }).to_string()) } else { None },
-                        "data-nd-auto-grow": if (rows.max(1).max(0) as usize) > 0 || (0usize) > 0 { Some("true") } else { None },
+                        rows: if (rows.max(1).max(0) as usize) > 0 { Some(((value.as_deref().unwrap_or("").split('\n').count().max(1)).max((rows.max(1).max(0) as usize).max(1))).to_string()) } else { None },
+                        "data-nd-auto-grow": if (rows.max(1).max(0) as usize) > 0 { Some("true") } else { None },
                         onkeydown: move |evt| {
                             if evt.default_action_enabled() && evt.key() == Key::Escape && !false && !disabled && !read_only {
                                 evt.prevent_default();
