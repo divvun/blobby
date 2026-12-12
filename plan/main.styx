@@ -97,6 +97,13 @@ children (
                     }
                 )
             }
+
+            {
+                id infra.test-shape
+                title "Tests nplan's verify-shape accepts: the workspace denies dead_code and unused_variables, and the store tests, which landed with a verify-shape bypass, become producer-and-assert tests"
+                kind @test
+                deps (stores)
+            }
         )
     }
 

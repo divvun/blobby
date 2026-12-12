@@ -117,6 +117,7 @@ derived_priorities (
     {id infra.ci, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
     {id infra.dev, priority 10, derived_at 2026-12-10T13:51:23.058478Z}
     {id infra.docker, priority 1, derived_at 2026-12-10T09:49:23.993996Z}
+    {id infra.test-shape, priority 5, derived_at 2026-12-12T01:57:52.133297Z}
     {id infra.workspace, priority 0, derived_at 2026-12-10T09:49:23.993996Z}
     {id storage.blobs, priority 3, derived_at 2026-12-10T09:49:23.993996Z}
     {id storage.sas, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
