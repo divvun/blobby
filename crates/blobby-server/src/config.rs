@@ -1,12 +1,11 @@
 use std::{
-    collections::HashSet,
     fmt, fs, io,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
 
-use blobby_azure::{Account, ContainerName};
-use blobby_core::{StoreName, api::is_public_url};
+use blobby_azure::Account;
+use blobby_core::api::is_public_url;
 use jiff::SignedDuration;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
@@ -15,7 +14,7 @@ use url::Url;
 const MAX_LINK_LIFETIME_MINUTES: i64 = 24 * 60;
 const MAX_GITHUB_NAME_BYTES: usize = 100;
 
-// [spec:blobby:def:config]
+// [spec:blobby:def:config+1]
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("could not read {path}: {source}")]
@@ -44,7 +43,6 @@ struct RawConfig {
     database_url_file: PathBuf,
     azure: RawAzure,
     github: RawGitHub,
-    stores: Vec<RawStore>,
 }
 
 #[derive(Deserialize)]
@@ -64,37 +62,22 @@ struct RawGitHub {
     private_key_file: PathBuf,
     installation_id: u64,
     org: String,
+    access_team: String,
     admin_team: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawStore {
-    name: String,
-    container: String,
-    team: String,
-}
-
-// [spec:blobby:def:config]
+// [spec:blobby:def:config+1]
 pub struct GitHubSettings {
     pub client_id: String,
     pub client_secret: SecretString,
     pub private_key_pem: SecretString,
     pub installation_id: u64,
     pub org: String,
+    pub access_team: String,
     pub admin_team: String,
 }
 
-/// One language's store: the container it lives in and the GitHub team allowed to use it.
-// [spec:blobby:def:config]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoreConfig {
-    pub name: StoreName,
-    pub container: ContainerName,
-    pub team: String,
-}
-
-// [spec:blobby:def:config]
+// [spec:blobby:def:config+1]
 pub struct Config {
     pub listen: SocketAddr,
     pub public_url: Url,
@@ -102,7 +85,6 @@ pub struct Config {
     pub database_url: SecretString,
     pub azure: Account,
     pub github: GitHubSettings,
-    pub stores: Vec<StoreConfig>,
 }
 
 // [spec:blobby:req:config.secrets]
@@ -119,8 +101,8 @@ impl fmt::Debug for Config {
             .field("github.private_key_pem", &"[REDACTED]")
             .field("github.installation_id", &self.github.installation_id)
             .field("github.org", &self.github.org)
+            .field("github.access_team", &self.github.access_team)
             .field("github.admin_team", &self.github.admin_team)
-            .field("stores", &self.stores)
             .finish()
     }
 }
@@ -147,7 +129,7 @@ fn read_secret(base: &Path, field: &'static str, path: &Path) -> Result<SecretSt
     Ok(SecretString::from(value))
 }
 
-// [spec:blobby:req:config.validation]
+// [spec:blobby:req:config.validation+1]
 fn is_github_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_GITHUB_NAME_BYTES
@@ -156,46 +138,11 @@ fn is_github_name(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-// [spec:blobby:req:config.validation]
-fn validate_stores(raw: Vec<RawStore>) -> Result<Vec<StoreConfig>, ConfigError> {
-    if raw.is_empty() {
-        return Err(invalid("stores", "at least one store is required"));
-    }
-    let mut names = HashSet::new();
-    let mut containers = HashSet::new();
-    raw.into_iter()
-        .enumerate()
-        .map(|(index, store)| {
-            let field = |key: &str| format!("stores[{index}].{key}");
-            let name = StoreName::parse(&store.name)
-                .map_err(|error| invalid(field("name"), error.to_string()))?;
-            let container = ContainerName::parse(&store.container)
-                .map_err(|error| invalid(field("container"), error.to_string()))?;
-            if !is_github_name(&store.team) {
-                return Err(invalid(field("team"), "not a GitHub team slug"));
-            }
-            if !names.insert(name.clone()) {
-                return Err(invalid(field("name"), "another store has this name"));
-            }
-            if !containers.insert(container.clone()) {
-                return Err(invalid(
-                    field("container"),
-                    "another store uses this container",
-                ));
-            }
-            Ok(StoreConfig {
-                name,
-                container,
-                team: store.team,
-            })
-        })
-        .collect()
-}
-
+// [spec:blobby:req:config.validation+1]
 impl Config {
-    // [spec:blobby:def:config]
+    // [spec:blobby:def:config+1]
     // [spec:blobby:req:config.secrets]
-    // [spec:blobby:req:config.validation]
+    // [spec:blobby:req:config.validation+1]
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
             path: path.to_owned(),
@@ -224,13 +171,13 @@ impl Config {
         }
         for (field, value) in [
             ("github.org", &raw.github.org),
+            ("github.access_team", &raw.github.access_team),
             ("github.admin_team", &raw.github.admin_team),
         ] {
             if !is_github_name(value) {
                 return Err(invalid(field, "not a GitHub organization or team slug"));
             }
         }
-        let stores = validate_stores(raw.stores)?;
 
         let key = read_secret(base, "azure.key_file", &raw.azure.key_file)?;
         let azure = Account::new(&raw.azure.account, key.expose_secret(), raw.azure.endpoint)
@@ -256,14 +203,10 @@ impl Config {
                 )?,
                 installation_id: raw.github.installation_id,
                 org: raw.github.org,
+                access_team: raw.github.access_team,
                 admin_team: raw.github.admin_team,
             },
-            stores,
         })
-    }
-
-    pub fn store(&self, name: &StoreName) -> Option<&StoreConfig> {
-        self.stores.iter().find(|store| &store.name == name)
     }
 }
 
@@ -293,12 +236,9 @@ github {
     private_key_file secrets/github-app.pem
     installation_id 12345
     org giellalt
-    admin_team speech-admins
+    access_team blob-access
+    admin_team blob-admins
 }
-stores (
-    {name sme, container speech-sme, team speech-sme}
-    {name smj, container speech-smj, team speech-smj}
-)
 "#;
 
     fn fixture(config: &str) -> (TempDir, PathBuf) {
@@ -329,7 +269,7 @@ stores (
         }
     }
 
-    // [spec:blobby:def:config/test]
+    // [spec:blobby:def:config+1/test]
     // [spec:blobby:req:config.secrets/test]
     #[test]
     fn loads_a_valid_configuration_and_its_secrets() {
@@ -345,10 +285,8 @@ stores (
             "client-secret-value"
         );
         assert_eq!(config.azure.name(), "blobbyspeech");
-        assert_eq!(config.stores.len(), 2);
-        let sme = config.store(&StoreName::parse("sme").unwrap()).unwrap();
-        assert_eq!(sme.container.as_str(), "speech-sme");
-        assert_eq!(sme.team, "speech-sme");
+        assert_eq!(config.github.access_team, "blob-access");
+        assert_eq!(config.github.admin_team, "blob-admins");
 
         let rendered = format!("{config:?}");
         for secret in ["hunter2", "client-secret-value", "BEGIN RSA", AZURE_KEY] {
@@ -378,26 +316,18 @@ stores (
         ));
     }
 
-    // [spec:blobby:req:config.validation/test]
+    // [spec:blobby:req:config.validation+1/test]
     #[test]
     fn invalid_settings_name_their_field() {
         for (from, to, field) in [
-            ("name sme,", "name Sme,", "stores[0].name"),
-            (
-                "container speech-smj",
-                "container speech-sme",
-                "stores[1].container",
-            ),
-            ("name smj,", "name sme,", "stores[1].name"),
-            (
-                "container speech-sme",
-                "container speech_sme",
-                "stores[0].container",
-            ),
-            ("team speech-sme}", "team speech/sme}", "stores[0].team"),
             ("org giellalt", "org giella/lt", "github.org"),
             (
-                "admin_team speech-admins",
+                "access_team blob-access",
+                "access_team blob/access",
+                "github.access_team",
+            ),
+            (
+                "admin_team blob-admins",
                 "admin_team \"\"",
                 "github.admin_team",
             ),
@@ -431,14 +361,9 @@ stores (
             assert!(VALID.contains(from), "{from}");
             assert_eq!(invalid_field(&VALID.replace(from, to)), field, "{to}");
         }
-        let start = VALID.find("stores (").unwrap();
-        assert_eq!(
-            invalid_field(&format!("{}stores ()\n", &VALID[..start])),
-            "stores"
-        );
     }
 
-    // [spec:blobby:req:config.validation/test]
+    // [spec:blobby:req:config.validation+1/test]
     #[test]
     fn loopback_http_is_allowed_for_local_development() {
         let local = VALID
@@ -457,14 +382,17 @@ stores (
             load(&format!("{VALID}\nunexpected true\n")),
             Err(ConfigError::Parse { .. })
         ));
+        let with_stores = format!("{VALID}\nstores ({{name sme, container sme, team sme}})\n");
+        assert!(matches!(load(&with_stores), Err(ConfigError::Parse { .. })));
     }
 
-    // [spec:blobby:def:config/test]
+    // [spec:blobby:def:config+1/test]
     #[test]
     fn the_example_configuration_parses() {
         let raw: RawConfig =
             serde_styx::from_str(include_str!("../../../blobby.example.styx")).unwrap();
         assert!(is_public_url(&raw.public_url));
-        assert_eq!(validate_stores(raw.stores).unwrap().len(), 3);
+        assert!(is_github_name(&raw.github.access_team));
+        assert!(is_github_name(&raw.github.admin_team));
     }
 }

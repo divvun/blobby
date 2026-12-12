@@ -3,20 +3,21 @@ schema_version 8
 last_sync_at 2026-12-10T13:37:20.923436Z
 
 rule_versions (
-    {id blobby:def:access.permissions, version 0}
-    {id blobby:def:api, version 1}
+    {id blobby:def:access.permissions, version 1}
+    {id blobby:def:api, version 2}
     {id blobby:def:cli, version 0}
-    {id blobby:def:config, version 0}
-    {id blobby:def:http, version 0}
-    {id blobby:def:login, version 0}
+    {id blobby:def:config, version 1}
+    {id blobby:def:http, version 1}
+    {id blobby:def:login, version 1}
     {id blobby:def:manifest, version 0}
     {id blobby:def:names, version 0}
     {id blobby:def:storage.account, version 1}
-    {id blobby:def:storage.blobs, version 0}
+    {id blobby:def:storage.blobs, version 1}
+    {id blobby:def:stores, version 0}
     {id blobby:def:web, version 0}
     {id blobby:req:access.cache, version 0}
-    {id blobby:req:access.rules, version 0}
-    {id blobby:req:api.endpoints, version 1}
+    {id blobby:req:access.rules, version 1}
+    {id blobby:req:api.endpoints, version 2}
     {id blobby:req:api.names, version 0}
     {id blobby:req:api.public-url, version 0}
     {id blobby:req:api.redaction, version 0}
@@ -33,30 +34,36 @@ rule_versions (
     {id blobby:req:cli.rm, version 0}
     {id blobby:req:cli.server, version 0}
     {id blobby:req:cli.session.file, version 0}
+    {id blobby:req:cli.store.create, version 0}
+    {id blobby:req:cli.store.remove, version 0}
     {id blobby:req:cli.token, version 0}
     {id blobby:req:cli.upload.dry-run, version 0}
     {id blobby:req:cli.upload.plan, version 0}
     {id blobby:req:cli.upload.renew, version 0}
     {id blobby:req:cli.upload.send, version 1}
     {id blobby:req:config.secrets, version 0}
-    {id blobby:req:config.validation, version 0}
-    {id blobby:req:http.audit, version 0}
+    {id blobby:req:config.validation, version 1}
+    {id blobby:req:http.audit, version 1}
     {id blobby:req:http.auth, version 0}
-    {id blobby:req:http.delete, version 0}
-    {id blobby:req:http.links, version 0}
-    {id blobby:req:http.session, version 0}
-    {id blobby:req:http.stores, version 0}
-    {id blobby:req:http.uploads, version 0}
-    {id blobby:req:login.exchange, version 0}
+    {id blobby:req:http.delete, version 1}
+    {id blobby:req:http.links, version 1}
+    {id blobby:req:http.session, version 1}
+    {id blobby:req:http.stores, version 1}
+    {id blobby:req:http.stores.create, version 0}
+    {id blobby:req:http.stores.remove, version 0}
+    {id blobby:req:http.uploads, version 1}
+    {id blobby:req:login.exchange, version 1}
     {id blobby:req:login.logout, version 0}
     {id blobby:req:manifest.order, version 0}
     {id blobby:req:names.local-path, version 0}
-    {id blobby:req:startup.containers, version 0}
     {id blobby:req:startup.database, version 0}
     {id blobby:req:storage.account, version 1}
     {id blobby:req:storage.blobs.addressing, version 0}
+    {id blobby:req:storage.blobs.containers, version 0}
     {id blobby:req:storage.blobs.content-type, version 0}
+    {id blobby:req:storage.blobs.create-container, version 0}
     {id blobby:req:storage.blobs.delete, version 0}
+    {id blobby:req:storage.blobs.delete-container, version 0}
     {id blobby:req:storage.blobs.download, version 0}
     {id blobby:req:storage.blobs.list, version 0}
     {id blobby:req:storage.blobs.list-level, version 0}
@@ -65,21 +72,26 @@ rule_versions (
     {id blobby:req:storage.blobs.upload-renewal, version 0}
     {id blobby:req:storage.sas.blob-read-link, version 0}
     {id blobby:req:storage.sas.container-creation, version 0}
+    {id blobby:req:storage.sas.container-deletion, version 0}
+    {id blobby:req:storage.sas.container-listing, version 0}
     {id blobby:req:storage.sas.lifetime, version 1}
     {id blobby:req:storage.sas.permissions, version 1}
     {id blobby:req:storage.sas.signature, version 0}
     {id blobby:req:storage.sas.upload-link, version 0}
-    {id blobby:req:web.browse, version 1}
-    {id blobby:req:web.home, version 0}
-    {id blobby:req:web.login.finish, version 0}
+    {id blobby:req:stores.listing, version 0}
+    {id blobby:req:web.browse, version 2}
+    {id blobby:req:web.home, version 1}
+    {id blobby:req:web.login.finish, version 1}
     {id blobby:req:web.login.start, version 0}
     {id blobby:req:web.logout, version 0}
-    {id blobby:req:web.playback, version 1}
+    {id blobby:req:web.playback, version 2}
+    {id blobby:req:web.stores.create, version 0}
+    {id blobby:req:web.stores.remove, version 0}
     {id blobby:req:web.theme, version 1}
     {id blobby:syn:manifest.hash, version 0}
     {id blobby:syn:manifest.text, version 0}
     {id blobby:syn:names.blob-path, version 0}
-    {id blobby:syn:names.store, version 0}
+    {id blobby:syn:names.store, version 1}
     {id blobby:syn:storage.container-name, version 0}
 )
 
@@ -108,6 +120,10 @@ derived_priorities (
     {id infra.workspace, priority 0, derived_at 2026-12-10T09:49:23.993996Z}
     {id storage.blobs, priority 3, derived_at 2026-12-10T09:49:23.993996Z}
     {id storage.sas, priority 2, derived_at 2026-12-10T09:49:23.993996Z}
+    {id stores.create, priority 2, derived_at 2026-12-12T01:56:24.878171Z}
+    {id stores.listing, priority 0, derived_at 2026-12-12T01:56:24.878171Z}
+    {id stores.remove, priority 3, derived_at 2026-12-12T01:56:24.878171Z}
+    {id stores.teams, priority 1, derived_at 2026-12-12T01:56:24.878171Z}
     {id web.browse, priority 5, derived_at 2026-12-10T09:49:23.993996Z}
     {id web.dashboard, priority 10, derived_at 2026-12-10T17:49:33.589331Z}
     {id web.design, priority 9, derived_at 2026-12-10T17:09:38.269592Z}
@@ -408,6 +424,124 @@ impl_evidence (
         {id blobby:req:storage.sas.permissions, version 1}
         {id blobby:req:storage.sas.signature, version 0}
         {id blobby:req:storage.sas.upload-link, version 0}
+    )}
+    {id stores.create, covered_rules (
+        blobby:def:api
+        blobby:req:api.endpoints
+        blobby:req:cli.store.create
+        blobby:req:http.audit
+        blobby:req:http.stores.create
+        blobby:req:storage.blobs.create-container
+        blobby:req:web.home
+        blobby:req:web.stores.create
+    ), covered_claims (
+        {impl_name main, rule blobby:def:api}
+        {impl_name main, rule blobby:req:api.endpoints}
+        {impl_name main, rule blobby:req:cli.store.create}
+        {impl_name main, rule blobby:req:http.audit}
+        {impl_name main, rule blobby:req:http.stores.create}
+        {impl_name main, rule blobby:req:storage.blobs.create-container}
+        {impl_name main, rule blobby:req:web.home}
+        {impl_name main, rule blobby:req:web.stores.create}
+    ), rule_versions_seen (
+        {id blobby:def:api, version 2}
+        {id blobby:req:api.endpoints, version 2}
+        {id blobby:req:cli.store.create, version 0}
+        {id blobby:req:http.audit, version 1}
+        {id blobby:req:http.stores.create, version 0}
+        {id blobby:req:storage.blobs.create-container, version 0}
+        {id blobby:req:web.home, version 1}
+        {id blobby:req:web.stores.create, version 0}
+    )}
+    {id stores.listing, covered_rules (
+        blobby:def:storage.blobs
+        blobby:def:stores
+        blobby:req:storage.blobs.containers
+        blobby:req:storage.sas.container-listing
+        blobby:req:stores.listing
+        blobby:syn:names.store
+    ), covered_claims (
+        {impl_name main, rule blobby:def:storage.blobs}
+        {impl_name main, rule blobby:def:stores}
+        {impl_name main, rule blobby:req:storage.blobs.containers}
+        {impl_name main, rule blobby:req:storage.sas.container-listing}
+        {impl_name main, rule blobby:req:stores.listing}
+        {impl_name main, rule blobby:syn:names.store}
+    ), rule_versions_seen (
+        {id blobby:def:storage.blobs, version 1}
+        {id blobby:def:stores, version 0}
+        {id blobby:req:storage.blobs.containers, version 0}
+        {id blobby:req:storage.sas.container-listing, version 0}
+        {id blobby:req:stores.listing, version 0}
+        {id blobby:syn:names.store, version 1}
+    )}
+    {id stores.remove, covered_rules (
+        blobby:req:cli.store.remove
+        blobby:req:http.stores.remove
+        blobby:req:storage.blobs.delete-container
+        blobby:req:storage.sas.container-deletion
+        blobby:req:web.stores.remove
+    ), covered_claims (
+        {impl_name main, rule blobby:req:cli.store.remove}
+        {impl_name main, rule blobby:req:http.stores.remove}
+        {impl_name main, rule blobby:req:storage.blobs.delete-container}
+        {impl_name main, rule blobby:req:storage.sas.container-deletion}
+        {impl_name main, rule blobby:req:web.stores.remove}
+    ), rule_versions_seen (
+        {id blobby:req:cli.store.remove, version 0}
+        {id blobby:req:http.stores.remove, version 0}
+        {id blobby:req:storage.blobs.delete-container, version 0}
+        {id blobby:req:storage.sas.container-deletion, version 0}
+        {id blobby:req:web.stores.remove, version 0}
+    )}
+    {id stores.teams, covered_rules (
+        blobby:def:access.permissions
+        blobby:def:config
+        blobby:def:http
+        blobby:def:login
+        blobby:req:access.rules
+        blobby:req:config.validation
+        blobby:req:http.delete
+        blobby:req:http.links
+        blobby:req:http.session
+        blobby:req:http.stores
+        blobby:req:http.uploads
+        blobby:req:login.exchange
+        blobby:req:web.browse
+        blobby:req:web.login.finish
+        blobby:req:web.playback
+    ), covered_claims (
+        {impl_name main, rule blobby:def:access.permissions}
+        {impl_name main, rule blobby:def:config}
+        {impl_name main, rule blobby:def:http}
+        {impl_name main, rule blobby:def:login}
+        {impl_name main, rule blobby:req:access.rules}
+        {impl_name main, rule blobby:req:config.validation}
+        {impl_name main, rule blobby:req:http.delete}
+        {impl_name main, rule blobby:req:http.links}
+        {impl_name main, rule blobby:req:http.session}
+        {impl_name main, rule blobby:req:http.stores}
+        {impl_name main, rule blobby:req:http.uploads}
+        {impl_name main, rule blobby:req:login.exchange}
+        {impl_name main, rule blobby:req:web.browse}
+        {impl_name main, rule blobby:req:web.login.finish}
+        {impl_name main, rule blobby:req:web.playback}
+    ), rule_versions_seen (
+        {id blobby:def:access.permissions, version 1}
+        {id blobby:def:config, version 1}
+        {id blobby:def:http, version 1}
+        {id blobby:def:login, version 1}
+        {id blobby:req:access.rules, version 1}
+        {id blobby:req:config.validation, version 1}
+        {id blobby:req:http.delete, version 1}
+        {id blobby:req:http.links, version 1}
+        {id blobby:req:http.session, version 1}
+        {id blobby:req:http.stores, version 1}
+        {id blobby:req:http.uploads, version 1}
+        {id blobby:req:login.exchange, version 1}
+        {id blobby:req:web.browse, version 2}
+        {id blobby:req:web.login.finish, version 1}
+        {id blobby:req:web.playback, version 2}
     )}
     {id web.browse, covered_rules (
         blobby:req:storage.blobs.list-level

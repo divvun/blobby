@@ -12,7 +12,7 @@ use blobby_core::BlobPath;
 /// The Blob service version every link is signed for.
 const VERSION: &str = "2021-08-06";
 const MAX_LINK_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
-const CREATION_LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(15);
+const ACCOUNT_LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(15);
 const MIN_KEY_BYTES: usize = 32;
 
 // [spec:blobby:def:storage.account+1]
@@ -334,13 +334,37 @@ impl Account {
     /// A link to create `container`, for provisioning stores.
     // [spec:blobby:req:storage.sas.container-creation]
     pub fn container_creation_link(&self, container: &ContainerName) -> Url {
-        let expiry = format_expiry(Timestamp::now() + CREATION_LINK_LIFETIME);
+        let mut url = self.container_url(container);
+        url.query_pairs_mut().append_pair("restype", "container");
+        self.account_link(url, "c", "c")
+    }
+
+    // [spec:blobby:req:storage.sas.container-listing]
+    pub fn container_listing_link(&self) -> Url {
+        let mut url = self.endpoint.clone();
+        url.query_pairs_mut().append_pair("comp", "list");
+        self.account_link(url, "s", "l")
+    }
+
+    /// A link to delete `container`, for removing an empty store.
+    // [spec:blobby:req:storage.sas.container-deletion]
+    pub fn container_deletion_link(&self, container: &ContainerName) -> Url {
+        let mut url = self.container_url(container);
+        url.query_pairs_mut().append_pair("restype", "container");
+        self.account_link(url, "c", "d")
+    }
+
+    /// `url` with an account SAS for the blob service granting `permissions` on
+    /// `resource_types`, lasting 15 minutes.
+    // [spec:blobby:req:storage.sas.container-creation]
+    fn account_link(&self, mut url: Url, resource_types: &str, permissions: &str) -> Url {
+        let expiry = format_expiry(Timestamp::now() + ACCOUNT_LINK_LIFETIME);
         let protocol = self.protocol();
         let string_to_sign = [
             self.name.as_str(),
-            "c",
+            permissions,
             "b",
-            "c",
+            resource_types,
             "",
             &expiry,
             "",
@@ -350,16 +374,13 @@ impl Account {
             "",
         ]
         .join("\n");
-
-        let mut url = self.container_url(container);
         {
             let mut query = url.query_pairs_mut();
             query
-                .append_pair("restype", "container")
                 .append_pair("sv", VERSION)
                 .append_pair("ss", "b")
-                .append_pair("srt", "c")
-                .append_pair("sp", "c")
+                .append_pair("srt", resource_types)
+                .append_pair("sp", permissions)
                 .append_pair("se", &expiry);
             if !protocol.is_empty() {
                 query.append_pair("spr", protocol);
@@ -632,6 +653,46 @@ mod tests {
                     Timestamp::now() + SignedDuration::from_hours(23)
                 )
                 .is_ok()
+        );
+    }
+
+    /// The lifetime left on an account link.
+    fn lifetime(url: &Url) -> SignedDuration {
+        let expires_at: Timestamp = query(url)["se"].parse().unwrap();
+        expires_at.duration_since(Timestamp::now())
+    }
+
+    // [spec:blobby:req:storage.sas.container-listing/test]
+    #[test]
+    fn container_listing_links_allow_only_listing() {
+        let url = account().container_listing_link();
+        let q = query(&url);
+        assert_eq!(url.path(), "/");
+        assert_eq!(q["comp"], "list");
+        assert_eq!(
+            (q["ss"].as_str(), q["srt"].as_str(), q["sp"].as_str()),
+            ("b", "s", "l")
+        );
+        let lifetime = lifetime(&url);
+        assert!(
+            lifetime > SignedDuration::from_mins(14) && lifetime <= SignedDuration::from_mins(15)
+        );
+    }
+
+    // [spec:blobby:req:storage.sas.container-deletion/test]
+    #[test]
+    fn container_deletion_links_allow_only_deleting() {
+        let url = account().container_deletion_link(&ContainerName::parse("sme").unwrap());
+        let q = query(&url);
+        assert_eq!(url.path(), "/sme");
+        assert_eq!(q["restype"], "container");
+        assert_eq!(
+            (q["ss"].as_str(), q["srt"].as_str(), q["sp"].as_str()),
+            ("b", "c", "d")
+        );
+        let lifetime = lifetime(&url);
+        assert!(
+            lifetime > SignedDuration::from_mins(14) && lifetime <= SignedDuration::from_mins(15)
         );
     }
 

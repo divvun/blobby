@@ -5,8 +5,8 @@ Each language has one store, an Azure Blob container. Uploaders choose the paths
 > [spec:blobby:def:names]
 > `blobby-core` defines `StoreName`, the name of one language's store; `BlobPath`, the path of a file within a store; and `NameError`, with the variants `Store` and `BlobPath`.
 
-> [spec:blobby:syn:names.store]
-> A `StoreName` is 2 to 32 bytes of lowercase ASCII letters, digits, and hyphens. It starts with a letter, does not end with a hyphen, and contains no two hyphens in a row. `StoreName::parse` MUST reject every other input with `NameError::Store`.
+> [spec:blobby:syn:names.store+1]
+> A `StoreName` is 3 to 32 bytes of lowercase ASCII letters, digits, and hyphens. It starts with a letter, does not end with a hyphen, and contains no two hyphens in a row, so every store name is also an Azure container name. `StoreName::parse` MUST reject every other input with `NameError::Store`.
 
 > [spec:blobby:syn:names.blob-path]
 > A `BlobPath` is 1 to 64 segments joined by `/`, at most 1,024 bytes in all. Each segment is 1 to 255 bytes, is neither `.` nor `..`, and contains no `/`, `\`, or Unicode control character. The whole path is in Unicode Normalization Form C. `BlobPath::parse` MUST reject every other input with `NameError::BlobPath`, and MUST NOT normalize what it is given.

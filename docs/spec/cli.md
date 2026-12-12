@@ -24,6 +24,14 @@
 > [spec:blobby:req:cli.logout]
 > `blobby logout` MUST end the session at `DELETE api/v1/session`, then remove the session file. It MUST remove the file as well when the server answers `Unauthorized`, since the session has already ended, and when the server cannot be reached, saying that the session stays valid on the server until it expires.
 
+## Stores
+
+> [spec:blobby:req:cli.store.create]
+> `blobby store create <name>` MUST refuse a name that `StoreName::parse` rejects before asking the server, then create the store at `POST api/v1/stores` and say on standard error that it was created.
+
+> [spec:blobby:req:cli.store.remove]
+> `blobby store remove <name>` MUST remove the store at `DELETE api/v1/stores/<name>` and say on standard error that it was removed. When the server answers `Conflict`, it MUST say that the store still holds files, which must be deleted first.
+
 ## Store links
 
 > [spec:blobby:req:cli.token]

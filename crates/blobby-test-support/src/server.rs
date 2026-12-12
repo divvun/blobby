@@ -5,10 +5,10 @@ use blobby_core::{Blake3Hash, BlobPath, StoreName, api::ServerInfo};
 use blobby_server::{
     api::AppState,
     audit::Audit,
-    config::StoreConfig,
     login::{Login, Sessions},
     permissions::TeamPermissions,
-    server, startup,
+    server,
+    stores::Stores,
 };
 use jiff::{SignedDuration, Timestamp};
 use pgorm::Connection as _;
@@ -32,7 +32,13 @@ pub const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
 /// Listing pages this small make paging show with a handful of files.
 pub const PAGE_SIZE: u32 = 3;
 
-/// The whole server over fresh `sme` and `smj` containers, with fakes for GitHub.
+/// The access team: members read and upload in every store.
+pub const ACCESS_TEAM: &str = "blob-access";
+
+/// The admin team: members also delete, and create and remove stores.
+pub const ADMIN_TEAM: &str = "blob-admins";
+
+/// The whole server over two fresh stores, `sme-…` and `smj-…`, with fakes for GitHub.
 pub struct Blobby {
     pub client: TestClient<BoxEndpoint<'static, Response>>,
     state: Arc<AppState<FakeVerifier, FakeTeams>>,
@@ -40,34 +46,32 @@ pub struct Blobby {
     pub teams: FakeTeams,
     pub pool: pgorm::DatabasePool,
     pub account: Account,
-    pub sme: ContainerName,
+    pub sme: StoreName,
+    pub smj: StoreName,
 }
 
-pub fn store(name: &str, container: &ContainerName) -> StoreConfig {
-    StoreConfig {
-        name: StoreName::parse(name).unwrap(),
-        container: container.clone(),
-        team: format!("speech-{name}"),
-    }
+pub async fn create_store(account: &Account, name: &StoreName) {
+    let container = ContainerName::parse(name.as_str()).unwrap();
+    let creation = account.container_creation_link(&container);
+    assert!(Blobs::default().create_container(&creation).await.unwrap());
 }
 
 /// A server writing its audit rows through `audit`.
 pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
     let pool = crate::pool();
     let account = crate::azurite(crate::AZURITE_KEY);
-    let sme = crate::container("api-sme");
-    let stores = vec![
-        store("sme", &sme),
-        store("smj", &crate::container("api-smj")),
-    ];
-    startup::ensure_containers(&account, &stores).await.unwrap();
+    let sme = crate::store_name("sme");
+    let smj = crate::store_name("smj");
+    for store in [&sme, &smj] {
+        create_store(&account, store).await;
+    }
     let verifier = FakeVerifier::default();
     let teams = FakeTeams::default();
     let permissions = Arc::new(TeamPermissions::new(
         teams.clone(),
         "giellalt".to_owned(),
-        "speech-admins".to_owned(),
-        stores.clone(),
+        ACCESS_TEAM.to_owned(),
+        ADMIN_TEAM.to_owned(),
     ));
     let sessions = Arc::new(Sessions::new(pool.clone(), "sessions"));
     let state = Arc::new(AppState {
@@ -80,7 +84,7 @@ pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
         permissions,
         sessions,
         account,
-        stores,
+        stores: Stores::default(),
         link_lifetime: LINK_LIFETIME,
         audit: Audit::new(audit),
         info: ServerInfo {
@@ -98,6 +102,7 @@ pub async fn blobby_auditing_to(audit: pgorm::DatabasePool) -> Blobby {
         pool,
         account: crate::azurite(crate::AZURITE_KEY),
         sme,
+        smj,
     }
 }
 
@@ -152,9 +157,18 @@ impl Blobby {
         .await
     }
 
-    /// Signs `user` in as a member of the `sme` team, answering their session token.
+    /// Signs `user` in as a member of the access team, answering their session token.
     pub async fn member_session(&self, user: &GitHubUser) -> String {
-        self.session_in("speech-sme", user).await
+        self.session_in(ACCESS_TEAM, user).await
+    }
+
+    /// Signs `user` in as an administrator, answering their session token.
+    pub async fn admin_session(&self, user: &GitHubUser) -> String {
+        self.session_in(ADMIN_TEAM, user).await
+    }
+
+    fn sme_container(&self) -> ContainerName {
+        ContainerName::parse(self.sme.as_str()).unwrap()
     }
 
     pub async fn session_in(&self, team: &str, user: &GitHubUser) -> String {
@@ -166,13 +180,13 @@ impl Blobby {
         body["token"].as_str().unwrap().to_owned()
     }
 
-    /// Stores `contents` at `path` in `sme`, bypassing the API.
+    /// Stores `contents` at `path` in the `sme-…` store, bypassing the API.
     pub async fn put(&self, path: &BlobPath, contents: &[u8]) {
         let hash = Blake3Hash::of_reader(contents).unwrap();
         self.put_recording(path, contents, Some(hash)).await;
     }
 
-    /// Stores `contents` at `path` in `sme` with `recorded` as its `blake3` metadata, right or
+    /// Stores `contents` at `path` in the `sme-…` store with `recorded` as its `blake3` metadata, right or
     /// wrong, or with none.
     pub async fn put_recording(
         &self,
@@ -182,7 +196,11 @@ impl Blobby {
     ) {
         let link = self
             .account
-            .upload_link(&self.sme, path, Timestamp::now() + LINK_LIFETIME)
+            .upload_link(
+                &self.sme_container(),
+                path,
+                Timestamp::now() + LINK_LIFETIME,
+            )
             .unwrap();
         let mut request = reqwest::Client::new()
             .put(link.url().clone())
@@ -199,7 +217,11 @@ impl Blobby {
     pub async fn holds(&self, path: &BlobPath) -> bool {
         let read = self
             .account
-            .container_link(&self.sme, Access::Read, Timestamp::now() + LINK_LIFETIME)
+            .container_link(
+                &self.sme_container(),
+                Access::Read,
+                Timestamp::now() + LINK_LIFETIME,
+            )
             .unwrap();
         Blobs::default()
             .properties(read.url(), path)

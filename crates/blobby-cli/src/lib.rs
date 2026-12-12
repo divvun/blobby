@@ -71,6 +71,8 @@ pub enum CliError {
         #[source]
         source: ClientError,
     },
+    #[error("{0} still holds files, which must be deleted with `blobby rm` first")]
+    StoreNotEmpty(blobby_core::StoreName),
 }
 
 fn public(url: Url) -> Result<Url, CliError> {

@@ -1,6 +1,6 @@
 # Azure Storage
 
-Every store is an Azure Blob container in one storage account. The server holds the account key and signs short-lived links: for reading a whole container, or for writing one new file. Clients then talk to Azure directly with those links, so the server never handles file contents. The `blobby-azure` crate implements this.
+Every store is an Azure Blob container in one storage account, and every container whose name is a store name is a store. The server holds the account key and signs short-lived links: for reading a whole container, or for writing one new file, and for itself, to list, create, and delete containers. Clients then talk to Azure directly with those links, so the server never handles file contents. The `blobby-azure` crate implements this.
 
 ## Account and Container Names
 
@@ -35,10 +35,16 @@ Every store is an Azure Blob container in one storage account. The server holds 
 > [spec:blobby:req:storage.sas.container-creation]
 > `Account::container_creation_link(container)` MUST produce an account SAS for the container that lasts 15 minutes and allows only creating containers (`ss=b`, `srt=c`, `sp=c`). Its signature covers the account name, `sp`, `ss`, `srt`, an empty start time, `se`, an empty IP range, the protocol, `sv`, an empty encryption scope, and a trailing empty field, joined by newlines.
 
+> [spec:blobby:req:storage.sas.container-listing]
+> `Account::container_listing_link()` MUST produce an account SAS for the account's blob service that lasts 15 minutes and allows only listing (`ss=b`, `srt=s`, `sp=l`), signed as a container-creation link is. Its URL is the blob endpoint with `comp=list`.
+
+> [spec:blobby:req:storage.sas.container-deletion]
+> `Account::container_deletion_link(container)` MUST produce an account SAS for the container that lasts 15 minutes and allows only deleting (`ss=b`, `srt=c`, `sp=d`), signed as a container-creation link is.
+
 ## Blob Calls
 
-> [spec:blobby:def:storage.blobs]
-> `Blobs` makes Blob service calls through container links: `list`, `properties`, `upload_file`, `download`, and `delete`. `BlobInfo` describes a stored blob: its `name`, `size`, and the `blake3` hash from its metadata, if any. `BlobError` reports failures, including `Exists`, `HashMismatch`, and `TooLarge`; no `BlobError` includes a link's URL, whose query holds its signature.
+> [spec:blobby:def:storage.blobs+1]
+> `Blobs` makes Blob service calls through signed links: `list`, `properties`, `upload_file`, `download`, and `delete` through container links, and `containers`, `create_container`, and `delete_container` through account links. `BlobInfo` describes a stored blob: its `name`, `size`, and the `blake3` hash from its metadata, if any. `BlobError` reports failures, including `Exists`, `HashMismatch`, and `TooLarge`; no `BlobError` includes a link's URL, whose query holds its signature.
 
 > [spec:blobby:req:storage.blobs.addressing]
 > A blob's URL MUST be the container link's URL with one more path segment per segment of the `BlobPath`, each percent-encoded, keeping the link's query. Every request MUST send `x-ms-version: 2021-08-06`.
@@ -66,3 +72,12 @@ Every store is an Azure Blob container in one storage account. The server holds 
 
 > [spec:blobby:req:storage.blobs.delete]
 > `Blobs::delete(link, path)` MUST delete the blob and return `true`, or return `false` when there was no such blob.
+
+> [spec:blobby:req:storage.blobs.containers]
+> `Blobs::containers(listing_link)` MUST list every container in the account, following `NextMarker` until there is none, and return their names.
+
+> [spec:blobby:req:storage.blobs.create-container]
+> `Blobs::create_container(creation_link)` MUST create the container and return `true`, or return `false` when it already exists.
+
+> [spec:blobby:req:storage.blobs.delete-container]
+> `Blobs::delete_container(deletion_link)` MUST delete the container and return `true`, or return `false` when there is no such container.

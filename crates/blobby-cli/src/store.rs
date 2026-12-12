@@ -3,7 +3,7 @@
 use std::io::Write;
 
 use blobby_azure::{BlobInfo, Blobs};
-use blobby_core::{BlobPath, StoreName};
+use blobby_core::{BlobPath, StoreName, api::ErrorCode};
 use url::Url;
 
 use crate::{
@@ -88,6 +88,37 @@ pub async fn rm(
         report.moved(format!("Deleted {path} from {store}"))?;
     }
     Ok(())
+}
+
+/// Creates `store`, saying so on `notes`.
+// [spec:blobby:req:cli.store.create]
+pub async fn create(
+    signed_in: &SignedIn,
+    store: &StoreName,
+    notes: &mut impl Write,
+) -> Result<(), CliError> {
+    signed_in.client.create_store(store).await?;
+    writeln!(notes, "Created the store {store}")?;
+    Ok(())
+}
+
+/// Removes `store`, which must hold nothing, saying so on `notes`.
+// [spec:blobby:req:cli.store.remove]
+pub async fn remove(
+    signed_in: &SignedIn,
+    store: &StoreName,
+    notes: &mut impl Write,
+) -> Result<(), CliError> {
+    match signed_in.client.remove_store(store).await {
+        Ok(()) => {
+            writeln!(notes, "Removed the store {store}")?;
+            Ok(())
+        }
+        Err(error) if error.code() == Some(ErrorCode::Conflict) => {
+            Err(CliError::StoreNotEmpty(store.clone()))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 // [spec:blobby:req:cli.ls]

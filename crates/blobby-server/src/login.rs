@@ -23,7 +23,7 @@ use crate::permissions::{MembershipSource, TeamPermissions};
 pub const SESSION_LIFETIME: Duration = Duration::days(30);
 
 /// What a session remembers about who signed in.
-// [spec:blobby:def:login]
+// [spec:blobby:def:login+1]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionData {
     pub user_id: UserId,
@@ -33,13 +33,13 @@ pub struct SessionData {
 
 pub type Sessions = PgSessions<SessionData>;
 
-// [spec:blobby:def:login]
+// [spec:blobby:def:login+1]
 #[derive(Debug, thiserror::Error)]
 pub enum LoginError {
     #[error("GitHub does not vouch for this token as issued to blobby")]
     InvalidToken,
-    #[error("this GitHub account may not use any blobby store")]
-    NoStores,
+    #[error("this GitHub account is in neither of blobby's teams")]
+    NoAccess,
     #[error("the GitHub login is already the name of another blobby user")]
     UsernameTaken,
     #[error("login is unavailable")]
@@ -53,13 +53,13 @@ fn unavailable(error: impl std::error::Error + Send + Sync + 'static) -> LoginEr
 }
 
 /// Confirms a GitHub token was issued to blobby's GitHub App and says whose it is.
-// [spec:blobby:def:login]
+// [spec:blobby:def:login+1]
 pub trait TokenVerifier: Send + Sync {
     fn verify(&self, token: &str) -> impl Future<Output = Result<GitHubUser, LoginError>> + Send;
 }
 
-// [spec:blobby:def:login]
-// [spec:blobby:req:login.exchange]
+// [spec:blobby:def:login+1]
+// [spec:blobby:req:login.exchange+1]
 impl<S, C> TokenVerifier for GitHubOAuth<S, C>
 where
     S: LoginFlowStore,
@@ -95,7 +95,7 @@ pub trait BrowserLogin: Send + Sync {
 
 // [spec:blobby:def:web]
 // [spec:blobby:req:web.login.start]
-// [spec:blobby:req:web.login.finish]
+// [spec:blobby:req:web.login.finish+1]
 impl<S, C> BrowserLogin for GitHubOAuth<S, C>
 where
     S: LoginFlowStore,
@@ -126,7 +126,7 @@ where
     }
 }
 
-// [spec:blobby:def:login]
+// [spec:blobby:def:login+1]
 pub struct Login<V, M> {
     pub(crate) verifier: V,
     permissions: Arc<TeamPermissions<M>>,
@@ -157,7 +157,7 @@ impl<V: TokenVerifier, M: MembershipSource> Login<V, M> {
     }
 
     /// The user linked to `github_user`, provisioning one when this is their first login.
-    // [spec:blobby:req:login.exchange]
+    // [spec:blobby:req:login.exchange+1]
     async fn user_for(&self, github_user: &GitHubUser) -> Result<UserId, LoginError> {
         let now = Utc::now();
         if let Some(identity) = self
@@ -190,24 +190,24 @@ impl<V: TokenVerifier, M: MembershipSource> Login<V, M> {
         }
     }
 
-    // [spec:blobby:req:login.exchange]
+    // [spec:blobby:req:login.exchange+1]
     pub async fn exchange(&self, github_token: &str) -> Result<SessionResponse, LoginError> {
         let github_user = self.verifier.verify(github_token).await?;
         self.sign_in(github_user).await
     }
 
-    /// A new session for `github_user`, who must be allowed to use some store.
-    // [spec:blobby:req:login.exchange]
-    // [spec:blobby:req:web.login.finish]
+    /// A new session for `github_user`, who must be in the access team or the admin team.
+    // [spec:blobby:req:login.exchange+1]
+    // [spec:blobby:req:web.login.finish+1]
     async fn sign_in(&self, github_user: GitHubUser) -> Result<SessionResponse, LoginError> {
-        let stores = self
+        let permissions = self
             .permissions
-            .stores(&github_user.login)
+            .permissions(&github_user.login)
             .await
             .map_err(unavailable)?;
-        if stores.is_empty() {
+        if !permissions.read {
             tracing::info!(target: "blobby::audit", event = "login_refused", github_user_id = github_user.id.get(), login = %github_user.login);
-            return Err(LoginError::NoStores);
+            return Err(LoginError::NoAccess);
         }
 
         let user_id = self.user_for(&github_user).await?;
@@ -233,7 +233,7 @@ impl<V: TokenVerifier, M: MembershipSource> Login<V, M> {
     }
 
     /// Finishes a browser login, answering the new session and the context the login began with.
-    // [spec:blobby:req:web.login.finish]
+    // [spec:blobby:req:web.login.finish+1]
     pub async fn finish_browser(
         &self,
         state: &str,

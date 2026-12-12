@@ -29,15 +29,16 @@ use url::{Url, form_urlencoded};
 use crate::{
     api::{AppState, OWN_LINK_LIFETIME, Session, caller},
     audit::Action,
-    config::StoreConfig,
     login::{BrowserLogin, LoginError, SESSION_LIFETIME, TokenVerifier},
-    permissions::MembershipSource,
+    permissions::{MembershipSource, Permissions},
+    stores::Store,
 };
 
 pub const SESSION_COOKIE: &str = "__Host-blobby-session";
 const LOGIN_COOKIE: &str = "__Host-blobby-login";
 const LOGIN_COOKIE_LIFETIME: Duration = Duration::from_secs(600);
 const MAX_RETURN_TO_BYTES: usize = 1024;
+const MAX_FORM_BYTES: usize = 4 * 1024;
 
 include!(concat!(env!("OUT_DIR"), "/ndesign_assets.rs"));
 
@@ -49,7 +50,7 @@ const PAGE_CSS: &str = include_str!("../assets/page.css");
 type State<V, M> = Arc<AppState<V, M>>;
 
 // [spec:blobby:def:web]
-// [spec:blobby:req:web.login.finish]
+// [spec:blobby:req:web.login.finish+1]
 pub fn session_cookie() -> CookieConfig {
     CookieConfig::new(SESSION_COOKIE)
         .expect("a valid cookie name")
@@ -114,7 +115,7 @@ fn button_class(
 
 /// The classes ndesign's `Link` gives a plain link. The next page of a listing shares the
 /// listing's path, so it says `aria-current="false"` itself, which `Link` cannot.
-// [spec:blobby:req:web.browse+1]
+// [spec:blobby:req:web.browse+2]
 fn more_link_class() -> String {
     format!(
         "nd-link nd-link--size-{} nd-link--treatment-{}",
@@ -124,7 +125,7 @@ fn more_link_class() -> String {
 }
 
 // [spec:blobby:req:web.theme+1]
-// [spec:blobby:req:web.home]
+// [spec:blobby:req:web.home+1]
 fn navigation(signed_in: Option<String>) -> Element {
     let cta = signed_in.map(|login| {
         rsx! {
@@ -247,7 +248,7 @@ fn see_other(location: &str) -> poem::ResponseBuilder {
         .header(header::LOCATION, location)
 }
 
-// [spec:blobby:req:web.home]
+// [spec:blobby:req:web.home+1]
 fn welcome() -> Element {
     rsx! {
         div { class: "blobby-narrow blobby-welcome",
@@ -277,7 +278,7 @@ fn welcome() -> Element {
 }
 
 /// What someone may do in a store, as badges whose tone rises with the right.
-// [spec:blobby:req:web.home]
+// [spec:blobby:req:web.home+1]
 fn rights(access: &StoreAccess) -> Vec<(&'static str, BadgeTone)> {
     [
         (access.read, "Read", BadgeTone::Neutral),
@@ -290,7 +291,108 @@ fn rights(access: &StoreAccess) -> Vec<(&'static str, BadgeTone)> {
     .collect()
 }
 
-// [spec:blobby:req:web.home]
+/// ndesign's `TextField`, drawn with its classes, because the component's input carries no
+/// `name` and so cannot take part in a plain HTML form.
+// [spec:blobby:req:web.theme+1]
+fn form_field(label: &str, name: &str, pattern: &str, helper: &str) -> Element {
+    rsx! {
+        div {
+            class: "nd-text-field nd-text-field--size-md nd-text-field--treatment-solid \
+                    nd-text-field--required nd-text-field--kind-text \
+                    nd-text-field--autofill-none",
+            div { class: "nd-text-field__label-row",
+                label { r#for: "{name}", class: "nd-text-field__label", "{label}" }
+            }
+            div { class: "nd-text-field__field-shell",
+                input {
+                    id: "{name}",
+                    name: "{name}",
+                    class: "nd-text-field__field",
+                    r#type: "text",
+                    autocomplete: "off",
+                    required: true,
+                    pattern: "{pattern}",
+                    "aria-describedby": "{name}-helper",
+                }
+            }
+            div { class: "nd-text-field__footer",
+                span { id: "{name}-helper", class: "nd-text-field__helper", "{helper}" }
+            }
+        }
+    }
+}
+
+fn submit_button(label: &str, hierarchy: ButtonHierarchy, tone: ButtonTone) -> Element {
+    rsx! {
+        button {
+            r#type: "submit",
+            class: button_class(hierarchy, ButtonTreatment::Solid, tone, ButtonSize::Md),
+            span { class: "nd-button__label", "{label}" }
+        }
+    }
+}
+
+// [spec:blobby:req:web.home+1]
+fn new_store_form() -> Element {
+    rsx! {
+        Card { title: "New store", size: CardSize::Md,
+            form { class: "blobby-form", method: "post", action: "/stores",
+                {form_field(
+                    "Name",
+                    "store",
+                    "[a-z](-?[a-z0-9])*",
+                    "3 to 32 lowercase letters, digits and single hyphens, starting with a letter, \
+                     such as a language code: sme",
+                )}
+                {submit_button("Create store", ButtonHierarchy::Primary, ButtonTone::Accent)}
+            }
+        }
+    }
+}
+
+/// What the caller may do, or else an error page.
+// [spec:blobby:req:access.rules+1]
+async fn permissions<V, M>(
+    ctx: &Context<State<V, M>>,
+    session: &Session,
+) -> Result<Permissions, Response>
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    ctx.state()
+        .permissions
+        .permissions(&session.data.login)
+        .await
+        .map_err(|error| {
+            tracing::warn!(target: "blobby::web", error = %error, "permissions unavailable");
+            failure(
+                ctx,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "GitHub could not be asked what you may do. Try again shortly.",
+            )
+        })
+}
+
+/// Every store, or else an error page.
+// [spec:blobby:req:stores.listing]
+async fn all_stores<V, M>(ctx: &Context<State<V, M>>) -> Result<Vec<Store>, Response>
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let state = ctx.state();
+    state.stores.list(&state.account).await.map_err(|error| {
+        tracing::warn!(target: "blobby::web", error = %error, "stores unavailable");
+        failure(
+            ctx,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The stores could not be listed. Try again shortly.",
+        )
+    })
+}
+
+// [spec:blobby:req:web.home+1]
 async fn home<V, M>(ctx: Context<State<V, M>>) -> Response
 where
     V: TokenVerifier + BrowserLogin + 'static,
@@ -299,16 +401,17 @@ where
     let Ok(session) = caller(ctx.req()) else {
         return render(&ctx, StatusCode::OK, "Sign in", welcome());
     };
-    let stores = match ctx.state().permissions.stores(&session.data.login).await {
-        Ok(stores) => stores,
-        Err(error) => {
-            tracing::warn!(target: "blobby::web", error = %error, "permissions unavailable");
-            return failure(
-                &ctx,
-                StatusCode::SERVICE_UNAVAILABLE,
-                "GitHub could not be asked which stores you may use. Try again shortly.",
-            );
+    let permissions = match permissions(&ctx, &session).await {
+        Ok(permissions) => permissions,
+        Err(response) => return response,
+    };
+    let stores = if permissions.read {
+        match all_stores(&ctx).await {
+            Ok(stores) => stores,
+            Err(response) => return response,
         }
+    } else {
+        Vec::new()
     };
     let login = &session.data.login;
     let detail = match stores.len() {
@@ -316,16 +419,21 @@ where
         count => format!("Signed in as {login}, with {count} stores"),
     };
     let rows: Vec<(String, Vec<(&str, BadgeTone)>)> = stores
-        .iter()
-        .map(|access| (access.store.to_string(), rights(access)))
+        .into_iter()
+        .map(|store| {
+            let access = permissions.in_store(store.name);
+            (access.store.to_string(), rights(&access))
+        })
         .collect();
+    let empty_body = if permissions.admin {
+        "Create the first one below."
+    } else {
+        "An administrator creates stores. Ask yours to make one."
+    };
     let body = rsx! {
         {title_row(VNode::empty(), "Your stores", &detail)}
         if rows.is_empty() {
-            EmptyState {
-                title: "No stores yet",
-                body: "You may not read any store. Ask your language team to add you.",
-            }
+            EmptyState { title: "No stores yet", body: empty_body }
         } else {
             Table {
                     label: "Each store holds one language's recordings",
@@ -353,12 +461,15 @@ where
                     }
             }
         }
+        if permissions.admin {
+            {new_store_form()}
+        }
     };
     render(&ctx, StatusCode::OK, "Stores", body)
 }
 
 /// A size for people: bytes below a KiB, else one decimal of the largest binary unit that fits.
-// [spec:blobby:req:web.browse+1]
+// [spec:blobby:req:web.browse+2]
 fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
     if bytes < 1024 {
@@ -374,7 +485,7 @@ fn human_size(bytes: u64) -> String {
 }
 
 /// The address of `store`'s listing of `folder`, from the page starting at `page`.
-// [spec:blobby:req:web.browse+1]
+// [spec:blobby:req:web.browse+2]
 fn listing_href(store: &StoreName, folder: Option<&str>, page: Option<&str>) -> String {
     let mut url = Url::parse("http://blobby/stores").expect("a valid base");
     {
@@ -408,8 +519,8 @@ struct File {
 }
 
 /// The caller's session, or else a redirect that signs them in and brings them back here.
-// [spec:blobby:req:web.browse+1]
-// [spec:blobby:req:web.playback+1]
+// [spec:blobby:req:web.browse+2]
+// [spec:blobby:req:web.playback+2]
 fn signed_in<S: Clone + Send + Sync + 'static>(ctx: &Context<S>) -> Result<Session, Response> {
     caller(ctx.req()).map_err(|_| {
         let here = ctx
@@ -422,52 +533,50 @@ fn signed_in<S: Clone + Send + Sync + 'static>(ctx: &Context<S>) -> Result<Sessi
     })
 }
 
-/// The store the `store` path parameter names, when it is configured and `session` may read it.
-// [spec:blobby:req:web.browse+1]
-// [spec:blobby:req:web.playback+1]
+/// The store the `store` path parameter names, when it exists and `session` may read it, with
+/// what `session` may do there.
+// [spec:blobby:req:web.browse+2]
+// [spec:blobby:req:web.playback+2]
 async fn readable_store<V, M>(
     ctx: &Context<State<V, M>>,
     session: &Session,
-) -> Result<StoreConfig, Response>
+) -> Result<(Store, Permissions), Response>
 where
     V: TokenVerifier + BrowserLogin + 'static,
     M: MembershipSource + 'static,
 {
-    let state = ctx.state();
-    let Some(store) = ctx
+    let store = existing_store(ctx).await?;
+    let permissions = permissions(ctx, session).await?;
+    if !permissions.read {
+        let message = format!("You may not read {}.", store.name);
+        return Err(failure(ctx, StatusCode::FORBIDDEN, &message));
+    }
+    Ok((store, permissions))
+}
+
+/// The store the `store` path parameter names, when it exists.
+// [spec:blobby:req:web.browse+2]
+async fn existing_store<V, M>(ctx: &Context<State<V, M>>) -> Result<Store, Response>
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let no_store = || failure(ctx, StatusCode::NOT_FOUND, "There is no such store.");
+    let Some(name) = ctx
         .param("store")
         .and_then(|name| StoreName::parse(name).ok())
-        .and_then(|name| state.configured(&name))
     else {
-        return Err(failure(
-            ctx,
-            StatusCode::NOT_FOUND,
-            "There is no such store.",
-        ));
+        return Err(no_store());
     };
-    match state
-        .permissions
-        .permissions(&session.data.login, &store.name)
-        .await
-    {
-        Ok(access) if access.read => Ok(store.clone()),
-        Ok(_) => {
-            let message = format!("You may not read {}.", store.name);
-            Err(failure(ctx, StatusCode::FORBIDDEN, &message))
-        }
-        Err(error) => {
-            tracing::warn!(target: "blobby::web", error = %error, "permissions unavailable");
-            Err(failure(
-                ctx,
-                StatusCode::SERVICE_UNAVAILABLE,
-                "GitHub could not be asked which stores you may use. Try again shortly.",
-            ))
-        }
-    }
+    all_stores(ctx)
+        .await?
+        .into_iter()
+        .find(|store| store.name == name)
+        .ok_or_else(no_store)
 }
 
 /// The address that plays or opens the file at `path`.
-// [spec:blobby:req:web.playback+1]
+// [spec:blobby:req:web.playback+2]
 fn file_href(store: &StoreName, path: &BlobPath) -> String {
     let mut url = Url::parse("http://blobby/files").expect("a valid base");
     url.path_segments_mut()
@@ -477,7 +586,7 @@ fn file_href(store: &StoreName, path: &BlobPath) -> String {
     url.path().to_owned()
 }
 
-// [spec:blobby:req:web.browse+1]
+// [spec:blobby:req:web.browse+2]
 async fn browse<V, M>(ctx: Context<State<V, M>>) -> Response
 where
     V: TokenVerifier + BrowserLogin + 'static,
@@ -487,8 +596,8 @@ where
         Ok(session) => session,
         Err(response) => return response,
     };
-    let store = match readable_store(&ctx, &session).await {
-        Ok(store) => store,
+    let (store, permissions) = match readable_store(&ctx, &session).await {
+        Ok(found) => found,
         Err(response) => return response,
     };
     let state = ctx.state().clone();
@@ -590,6 +699,7 @@ where
         None => name.to_string(),
     };
     let empty = folders.is_empty() && files.is_empty();
+    let removable = empty && folder.is_none() && page.is_none() && permissions.admin;
     if empty && page.is_none() && folder.is_some() {
         return failure(
             &ctx,
@@ -630,6 +740,9 @@ where
             EmptyState {
                 title: "Nothing is stored here yet",
                 body: "Files uploaded with `blobby upload` appear here.",
+            }
+            if removable {
+                {remove_store_form(&name)}
             }
         } else {
             Grid { columns: GridColumns::N3, gap: GridGap::Md,
@@ -723,8 +836,133 @@ where
     render(&ctx, StatusCode::OK, &title, body)
 }
 
-// [spec:blobby:req:web.playback+1]
-// [spec:blobby:req:http.audit]
+// [spec:blobby:req:web.stores.remove]
+fn remove_store_form(store: &StoreName) -> Element {
+    rsx! {
+        form { class: "blobby-form", method: "post", action: "/stores/{store}/remove",
+            Text {
+                kind: TextKind::Small,
+                content: "The store holds nothing, so an administrator may remove it.",
+            }
+            {submit_button("Remove store", ButtonHierarchy::Secondary, ButtonTone::Danger)}
+        }
+    }
+}
+
+/// The signed-in admin a form came from, or else the page that refuses it.
+// [spec:blobby:req:web.stores.create]
+// [spec:blobby:req:web.stores.remove]
+async fn admin_form<V, M>(ctx: &Context<State<V, M>>) -> Result<Session, Response>
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    if !from_this_site(ctx.req(), &ctx.state().public_url) {
+        return Err(failure(
+            ctx,
+            StatusCode::FORBIDDEN,
+            "Manage stores from the blobby pages themselves.",
+        ));
+    }
+    let Ok(session) = caller(ctx.req()) else {
+        return Err(see_other("/auth/github").finish());
+    };
+    if !permissions(ctx, &session).await?.admin {
+        return Err(failure(
+            ctx,
+            StatusCode::FORBIDDEN,
+            "Only administrators may create and remove stores.",
+        ));
+    }
+    Ok(session)
+}
+
+/// The error page for a failure `AppState` answered while managing a store.
+// [spec:blobby:req:web.stores.create]
+// [spec:blobby:req:web.stores.remove]
+fn store_failure<S: Clone + Send + Sync + 'static>(
+    ctx: &Context<S>,
+    error: &poem::Error,
+    conflict: &str,
+) -> Response {
+    match error.status() {
+        StatusCode::CONFLICT => failure(ctx, StatusCode::CONFLICT, conflict),
+        StatusCode::NOT_FOUND => failure(ctx, StatusCode::NOT_FOUND, "There is no such store."),
+        _ => failure(
+            ctx,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The store could not be changed. Try again shortly.",
+        ),
+    }
+}
+
+/// The store name in the form field `store`, without the spaces a person may have typed
+/// around it.
+// [spec:blobby:req:web.stores.create]
+fn store_in_form(form: &[u8]) -> Option<StoreName> {
+    form_urlencoded::parse(form)
+        .find(|(key, _)| key == "store")
+        .and_then(|(_, value)| StoreName::parse(value.trim()).ok())
+}
+
+// [spec:blobby:req:web.stores.create]
+async fn create_store<V, M>(mut ctx: Context<State<V, M>>) -> Response
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let session = match admin_form(&ctx).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let form = ctx
+        .req_mut()
+        .take_body()
+        .into_bytes_limit(MAX_FORM_BYTES)
+        .await
+        .unwrap_or_default();
+    let Some(name) = store_in_form(&form) else {
+        return failure(
+            &ctx,
+            StatusCode::BAD_REQUEST,
+            "A store's name is 3 to 32 lowercase letters, digits and single hyphens, starting \
+             with a letter.",
+        );
+    };
+    match ctx.state().create_store(&session.data, name.clone()).await {
+        Ok(store) => see_other(&listing_href(&store.name, None, None)).finish(),
+        Err(error) => store_failure(&ctx, &error, &format!("There is already a store {name}.")),
+    }
+}
+
+// [spec:blobby:req:web.stores.remove]
+async fn remove_store<V, M>(ctx: Context<State<V, M>>) -> Response
+where
+    V: TokenVerifier + BrowserLogin + 'static,
+    M: MembershipSource + 'static,
+{
+    let session = match admin_form(&ctx).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let store = match existing_store(&ctx).await {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    match ctx.state().remove_store(&session.data, &store).await {
+        Ok(()) => see_other("/").finish(),
+        Err(error) => {
+            let conflict = format!(
+                "{} still holds files. Delete them before removing the store.",
+                store.name
+            );
+            store_failure(&ctx, &error, &conflict)
+        }
+    }
+}
+
+// [spec:blobby:req:web.playback+2]
+// [spec:blobby:req:http.audit+1]
 async fn play<V, M>(ctx: Context<State<V, M>>) -> Response
 where
     V: TokenVerifier + BrowserLogin + 'static,
@@ -734,8 +972,8 @@ where
         Ok(session) => session,
         Err(response) => return response,
     };
-    let store = match readable_store(&ctx, &session).await {
-        Ok(store) => store,
+    let (store, _) = match readable_store(&ctx, &session).await {
+        Ok(found) => found,
         Err(response) => return response,
     };
     let Some(path) = ctx
@@ -816,7 +1054,7 @@ where
     }
 }
 
-// [spec:blobby:req:web.login.finish]
+// [spec:blobby:req:web.login.finish+1]
 async fn finish_login<V, M>(ctx: Context<State<V, M>>) -> Response
 where
     V: TokenVerifier + BrowserLogin + 'static,
@@ -841,11 +1079,11 @@ where
     let (response, return_to) = match app.login.finish_browser(&state, &code, &binding).await {
         Ok(signed_in) => signed_in,
         Err(LoginError::InvalidToken) => return incomplete(&ctx),
-        Err(LoginError::NoStores) => {
+        Err(LoginError::NoAccess) => {
             return failure(
                 &ctx,
                 StatusCode::FORBIDDEN,
-                "Your GitHub account is not in a team that may use a blobby store. Ask your language team to add you.",
+                "Your GitHub account is in neither of the teams that may use blobby. Ask an administrator to add you.",
             );
         }
         Err(LoginError::UsernameTaken) => {
@@ -944,11 +1182,62 @@ where
         .get("/auth/github", start_login::<V, M>)
         .get("/auth/github/callback", finish_login::<V, M>)
         .post("/auth/logout", logout::<V, M>)
+        .post("/stores", create_store::<V, M>)
+        .post("/stores/:store/remove", remove_store::<V, M>)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // [spec:blobby:req:web.home+1/test]
+    #[test]
+    fn stores_show_what_the_caller_may_do_there() {
+        let sme = StoreName::parse("sme").unwrap();
+        let access = |read, upload, delete| StoreAccess {
+            store: sme.clone(),
+            read,
+            upload,
+            delete,
+        };
+        let labels = |access: StoreAccess| -> Vec<&'static str> {
+            rights(&access)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect()
+        };
+        assert_eq!(
+            labels(access(true, true, true)),
+            ["Read", "Upload", "Delete"]
+        );
+        assert_eq!(labels(access(true, true, false)), ["Read", "Upload"]);
+        assert!(labels(access(false, false, false)).is_empty());
+        assert!(matches!(
+            rights(&access(true, true, true))[2].1,
+            BadgeTone::Warning
+        ));
+    }
+
+    // [spec:blobby:req:web.stores.create/test]
+    #[test]
+    fn store_names_are_read_from_the_form() {
+        for (form, store) in [
+            (&b"store=sme"[..], Some("sme")),
+            (b"store=+sma-x+", Some("sma-x")),
+            (b"other=1&store=smj", Some("smj")),
+            (b"store=se", None),
+            (b"store=S%20M", None),
+            (b"stores=sme", None),
+            (b"", None),
+        ] {
+            assert_eq!(
+                store_in_form(form).as_ref().map(StoreName::as_str),
+                store,
+                "{}",
+                String::from_utf8_lossy(form)
+            );
+        }
+    }
 
     // [spec:blobby:req:web.login.start/test]
     #[test]
@@ -972,7 +1261,7 @@ mod tests {
         )));
     }
 
-    // [spec:blobby:req:web.browse+1/test]
+    // [spec:blobby:req:web.browse+2/test]
     #[test]
     fn sizes_and_listing_addresses_read_well() {
         assert_eq!(human_size(0), "0 B");
@@ -989,7 +1278,7 @@ mod tests {
         );
     }
 
-    // [spec:blobby:req:web.playback+1/test]
+    // [spec:blobby:req:web.playback+2/test]
     #[test]
     fn file_addresses_encode_each_segment() {
         let sme = StoreName::parse("sme").unwrap();

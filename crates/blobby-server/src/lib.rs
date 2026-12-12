@@ -7,4 +7,5 @@ pub mod login;
 pub mod permissions;
 pub mod server;
 pub mod startup;
+pub mod stores;
 pub mod web;

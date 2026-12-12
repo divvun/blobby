@@ -40,13 +40,13 @@ CREATE TABLE sessions (
 
 CREATE INDEX idx_sessions__expires_at ON sessions (expires_at);
 
--- One row per login, issued link, and deletion. Rows outlive their users, so who did what stays known.
+-- One row per login, issued link, deletion, and store created or removed. Rows outlive their users, so who did what stays known.
 CREATE TABLE audit_events (
     id BIGSERIAL PRIMARY KEY,
     at TIMESTAMPTZ NOT NULL DEFAULT now(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     github_login TEXT NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('login', 'read_link', 'upload_link', 'delete')),
+    action TEXT NOT NULL CHECK (action IN ('login', 'read_link', 'upload_link', 'delete', 'create_store', 'remove_store')),
     store TEXT,
     path TEXT
 );

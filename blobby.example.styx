@@ -22,13 +22,11 @@ github {
     private_key_file /run/secrets/blobby-github-app.pem
     installation_id 12345678
     org giellalt
-    // Members of this team may read, upload to, and delete from every store.
-    admin_team speech-admins
+    // Members of this team may read and upload in every store.
+    access_team blob-access
+    // Members of this team may also delete files, and create and remove stores.
+    admin_team blob-admins
 }
 
-// One store per language: its container, and the team whose members may read and upload.
-stores (
-    {name sme, container speech-sme, team speech-sme}
-    {name smj, container speech-smj, team speech-smj}
-    {name sma, container speech-sma, team speech-sma}
-)
+// There is no list of stores: every container in the account whose name is a store name, 3 to
+// 32 lowercase letters, digits and single hyphens, is a store. Admins create them.

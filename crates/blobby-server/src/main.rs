@@ -9,6 +9,7 @@ use blobby_server::{
     login::{Login, Sessions},
     permissions::TeamPermissions,
     server, startup,
+    stores::Stores,
 };
 use poem::{Server, listener::TcpListener};
 use secrecy::ExposeSecret as _;
@@ -22,7 +23,6 @@ const USAGE: &str = "usage: blobby-server <config.styx>, or set BLOBBY_CONFIG";
 async fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(&path)?;
     let pool = startup::connect_database(config.database_url.expose_secret())?;
-    startup::ensure_containers(&config.azure, &config.stores).await?;
 
     let github = GitHubEndpoints::default();
     let oauth = GitHubOAuth::new(
@@ -41,8 +41,8 @@ async fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let permissions = Arc::new(TeamPermissions::new(
         app,
         config.github.org.clone(),
+        config.github.access_team.clone(),
         config.github.admin_team.clone(),
-        config.stores.clone(),
     ));
     let sessions = Arc::new(Sessions::new(pool.clone(), "sessions"));
     let state = Arc::new(AppState {
@@ -50,7 +50,7 @@ async fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         permissions,
         sessions,
         account: config.azure,
-        stores: config.stores,
+        stores: Stores::default(),
         link_lifetime: config.link_lifetime,
         audit: Audit::new(pool),
         info: ServerInfo {

@@ -24,10 +24,22 @@ struct Args {
     command: Command,
 }
 
+/// What an administrator does to a store.
+#[derive(Subcommand)]
+enum StoreCommand {
+    /// Create a store, an empty container named like it
+    Create { name: StoreName },
+    /// Remove a store that holds nothing
+    Remove { name: StoreName },
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Sign in through GitHub in a browser, on this or any other device
     Login,
+    /// Create or remove a store, as an administrator
+    #[command(subcommand)]
+    Store(StoreCommand),
     /// End the session and forget it on this computer
     Logout,
     /// Print a link that reads a store, for azcopy, rclone, or DVC
@@ -109,6 +121,14 @@ async fn run(args: Args) -> Result<(), CliError> {
             .await
             .map(drop),
         Command::Logout => logout(&http, &sessions, args.server, &mut out).await,
+        Command::Store(StoreCommand::Create { name }) => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            store::create(&signed_in, &name, &mut out).await
+        }
+        Command::Store(StoreCommand::Remove { name }) => {
+            let signed_in = signed_in(&http, &sessions, args.server)?;
+            store::remove(&signed_in, &name, &mut out).await
+        }
         Command::Token { store, format } => {
             let signed_in = signed_in(&http, &sessions, args.server)?;
             store::token(&signed_in, &store, format, &mut io::stdout(), &mut out).await

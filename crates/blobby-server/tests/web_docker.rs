@@ -9,7 +9,7 @@ use poem::{
 };
 use support::{
     github_user,
-    server::{Blobby, blobby, blobby_auditing_to, row},
+    server::{ACCESS_TEAM, ADMIN_TEAM, Blobby, blobby, blobby_auditing_to, row},
 };
 use trapezia::{
     github::GitHubUser,
@@ -51,7 +51,23 @@ impl Browser {
         path: &str,
         headers: &[(&str, &str)],
     ) -> Page {
+        self.send_with(blobby, method, path, headers, None).await
+    }
+
+    async fn send_with(
+        &self,
+        blobby: &Blobby,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        form: Option<String>,
+    ) -> Page {
         let mut request = blobby.client.request(method, path);
+        if let Some(form) = form {
+            request = request
+                .content_type("application/x-www-form-urlencoded")
+                .body(form);
+        }
         let cookies = self
             .cookies
             .lock()
@@ -98,6 +114,19 @@ impl Browser {
         self.send(blobby, Method::GET, path, &[]).await
     }
 
+    /// Submits a form of this site's pages, as a browser would, from this site.
+    async fn submit(&self, blobby: &Blobby, path: &str, fields: &[(&str, &str)]) -> Page {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        let from_here = [
+            ("origin", "https://blobby.test"),
+            ("sec-fetch-site", "same-origin"),
+        ];
+        self.send_with(blobby, Method::POST, path, &from_here, Some(form))
+            .await
+    }
+
     fn cookie(&self, name: &str) -> Option<String> {
         self.cookies.lock().unwrap().get(name).cloned()
     }
@@ -120,9 +149,9 @@ impl Browser {
         self.get(blobby, &path).await
     }
 
-    /// Signs `user` in through GitHub as a member of the `sme` team.
+    /// Signs `user` in through GitHub as a member of the access team.
     async fn sign_in(&self, blobby: &Blobby, user: &GitHubUser) -> Page {
-        blobby.teams.join("speech-sme", &user.login);
+        blobby.teams.join(ACCESS_TEAM, &user.login);
         let code = format!("code-{}", user.login);
         blobby.verifier.issue(&code, user);
         let state = self.start_login(blobby, "/").await;
@@ -132,12 +161,13 @@ impl Browser {
 
 // [spec:blobby:def:web/test]
 // [spec:blobby:req:web.login.start/test]
-// [spec:blobby:req:web.login.finish/test]
-// [spec:blobby:req:web.home/test]
+// [spec:blobby:req:web.login.finish+1/test]
+// [spec:blobby:req:web.home+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn browser_logins_set_a_session_cookie() {
     let blobby = blobby().await;
+    let sme = blobby.sme.as_str();
     let browser = Browser::default();
     let home = browser.get(&blobby, "/").await;
     assert_eq!(home.status, StatusCode::OK);
@@ -150,10 +180,10 @@ async fn browser_logins_set_a_session_cookie() {
     );
 
     let user = github_user();
-    blobby.teams.join("speech-sme", &user.login);
+    blobby.teams.join(ACCESS_TEAM, &user.login);
     blobby.verifier.issue("code-member", &user);
     let page = browser
-        .get(&blobby, "/auth/github?return_to=/stores/sme")
+        .get(&blobby, &format!("/auth/github?return_to=/stores/{sme}"))
         .await;
     assert_eq!(page.status, StatusCode::SEE_OTHER);
     assert!(
@@ -178,7 +208,7 @@ async fn browser_logins_set_a_session_cookie() {
         .into_owned();
     let page = browser.finish_login(&blobby, &state, "code-member").await;
     assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
-    assert_eq!(page.location.as_deref(), Some("/stores/sme"));
+    assert_eq!(page.location, Some(format!("/stores/{sme}")));
     let session = page.sets(SESSION).unwrap();
     assert!(
         session.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000"),
@@ -194,25 +224,36 @@ async fn browser_logins_set_a_session_cookie() {
     assert_eq!(home.status, StatusCode::OK);
     assert!(home.body.contains(&user.login), "{}", home.body);
     assert!(home.body.contains(r#"action="/auth/logout""#));
-    assert!(home.body.contains(r#"href="/stores/sme""#));
-    assert!(!home.body.contains("/stores/smj"));
+    for store in [&blobby.sme, &blobby.smj] {
+        assert!(home.body.contains(&format!(r#"href="/stores/{store}""#)));
+    }
+    assert!(
+        !home.body.contains(r#"action="/stores""#),
+        "only admins may create stores"
+    );
 
     let bearer = format!("trapezia_session.v1.{}", browser.cookie(SESSION).unwrap());
     let (status, stores) = blobby
         .call(Method::GET, "/api/v1/stores", Some(&bearer), None)
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(stores["stores"][0]["store"], "sme");
+    assert!(
+        stores["stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|access| access["store"] == sme)
+    );
 }
 
 // [spec:blobby:req:web.login.start/test]
-// [spec:blobby:req:web.login.finish/test]
+// [spec:blobby:req:web.login.finish+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn failed_browser_logins_set_no_session() {
     let blobby = blobby().await;
     let member = github_user();
-    blobby.teams.join("speech-sme", &member.login);
+    blobby.teams.join(ACCESS_TEAM, &member.login);
     blobby.verifier.issue("code-member", &member);
 
     let browser = Browser::default();
@@ -244,7 +285,7 @@ async fn failed_browser_logins_set_no_session() {
         .create_user(NewUser::new(&squatted.login).unwrap())
         .await
         .unwrap();
-    blobby.teams.join("speech-sme", &squatted.login);
+    blobby.teams.join(ACCESS_TEAM, &squatted.login);
     blobby.verifier.issue("code-squatted", &squatted);
     let state = browser.start_login(&blobby, "/").await;
     let page = browser.finish_login(&blobby, &state, "code-squatted").await;
@@ -307,6 +348,113 @@ async fn signing_out_ends_the_session() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the session ended");
 }
 
+// [spec:blobby:req:web.home+1/test]
+// [spec:blobby:req:web.stores.create/test]
+// [spec:blobby:req:web.stores.remove/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn admins_create_and_remove_stores_in_the_viewer() {
+    let blobby = blobby().await;
+    let member = Browser::default();
+    member.sign_in(&blobby, &github_user()).await;
+    let admin_user = github_user();
+    blobby.teams.join(ADMIN_TEAM, &admin_user.login);
+    let admin = Browser::default();
+    admin.sign_in(&blobby, &admin_user).await;
+
+    let home = admin.get(&blobby, "/").await;
+    assert!(home.body.contains(r#"action="/stores""#), "{}", home.body);
+    assert!(home.body.contains(r#"name="store""#));
+
+    let sma = support::store_name("sma");
+    let forged = admin
+        .send_with(
+            &blobby,
+            Method::POST,
+            "/stores",
+            &[("origin", "https://evil.example")],
+            Some(format!("store={sma}")),
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let page = member
+        .submit(&blobby, "/stores", &[("store", sma.as_str())])
+        .await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    let page = Browser::default()
+        .submit(&blobby, "/stores", &[("store", sma.as_str())])
+        .await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.location.as_deref(), Some("/auth/github"));
+    for (name, status) in [
+        ("se", StatusCode::BAD_REQUEST),
+        (blobby.sme.as_str(), StatusCode::CONFLICT),
+    ] {
+        let page = admin.submit(&blobby, "/stores", &[("store", name)]).await;
+        assert_eq!(page.status, status, "{name}");
+        assert!(page.body.starts_with("<!DOCTYPE html>"), "{name}");
+    }
+
+    let page = admin
+        .submit(&blobby, "/stores", &[("store", sma.as_str())])
+        .await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
+    assert_eq!(page.location, Some(format!("/stores/{sma}")));
+    let top = admin.get(&blobby, &format!("/stores/{sma}")).await;
+    assert_eq!(top.status, StatusCode::OK);
+    let remove = format!("/stores/{sma}/remove");
+    assert!(
+        top.body.contains(&format!(r#"action="{remove}""#)),
+        "{}",
+        top.body
+    );
+    let seen_by_member = member.get(&blobby, &format!("/stores/{sma}")).await;
+    assert_eq!(seen_by_member.status, StatusCode::OK);
+    assert!(
+        !seen_by_member.body.contains(&remove),
+        "only admins may remove"
+    );
+    blobby
+        .put(&BlobPath::parse("a.wav").unwrap(), b"RIFF")
+        .await;
+    let full = admin.get(&blobby, &format!("/stores/{}", blobby.sme)).await;
+    assert!(
+        !full.body.contains("/remove"),
+        "a store holding files offers no removal"
+    );
+
+    let page = member.submit(&blobby, &remove, &[]).await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    let page = admin
+        .submit(&blobby, &format!("/stores/{}/remove", blobby.sme), &[])
+        .await;
+    assert_eq!(page.status, StatusCode::CONFLICT);
+    let page = admin.submit(&blobby, &remove, &[]).await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
+    assert_eq!(page.location.as_deref(), Some("/"));
+    let page = admin.submit(&blobby, &remove, &[]).await;
+    assert_eq!(page.status, StatusCode::NOT_FOUND);
+
+    assert_eq!(
+        blobby.audited(&admin_user.login).await,
+        [
+            row("login", None, None),
+            row("create_store", Some(sma.as_str()), None),
+            row("remove_store", Some(sma.as_str()), None),
+        ]
+    );
+}
+
+/// A browser signed in on another server, which shares this one's database. Here its user is in
+/// no team.
+async fn signed_in_elsewhere() -> Browser {
+    let elsewhere = blobby().await;
+    let browser = Browser::default();
+    let page = browser.sign_in(&elsewhere, &github_user()).await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    browser
+}
+
 /// The `href` of the first link whose text is `text`, as ndesign's `Link` draws it or as a
 /// plain anchor, unescaped.
 fn link_to(body: &str, text: &str) -> Option<String> {
@@ -318,11 +466,12 @@ fn link_to(body: &str, text: &str) -> Option<String> {
     Some(body[start..end].replace("&amp;", "&"))
 }
 
-// [spec:blobby:req:web.browse+1/test]
+// [spec:blobby:req:web.browse+2/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn stores_are_browsed_a_folder_at_a_time() {
     let blobby = blobby().await;
+    let sme = blobby.sme.to_string();
     for (path, contents) in [
         ("a.wav", &b"RIFF"[..]),
         ("b.wav", b"RIFF"),
@@ -333,18 +482,18 @@ async fn stores_are_browsed_a_folder_at_a_time() {
         blobby.put(&BlobPath::parse(path).unwrap(), contents).await;
     }
     let browser = Browser::default();
-    let page = browser.get(&blobby, "/stores/sme/takes").await;
+    let page = browser.get(&blobby, &format!("/stores/{sme}/takes")).await;
     assert_eq!(page.status, StatusCode::SEE_OTHER);
     assert_eq!(
         page.location.as_deref(),
-        Some("/auth/github?return_to=%2Fstores%2Fsme%2Ftakes")
+        Some(format!("/auth/github?return_to=%2Fstores%2F{sme}%2Ftakes").as_str())
     );
 
     let user = github_user();
     browser.sign_in(&blobby, &user).await;
-    let top = browser.get(&blobby, "/stores/sme").await;
+    let top = browser.get(&blobby, &format!("/stores/{sme}")).await;
     assert_eq!(top.status, StatusCode::OK, "{}", top.body);
-    assert!(top.body.contains("<title>sme · blobby</title>"));
+    assert!(top.body.contains(&format!("<title>{sme} · blobby</title>")));
     for name in ["a.wav", "b.wav", "notes.txt"] {
         assert!(link_to(&top.body, name).is_some(), "{name}: {}", top.body);
     }
@@ -364,22 +513,26 @@ async fn stores_are_browsed_a_folder_at_a_time() {
         top.body
     );
     let more = link_to(&top.body, "More files").unwrap();
-    assert!(more.starts_with("/stores/sme?page="), "{more}");
+    assert!(more.starts_with(&format!("/stores/{sme}?page=")), "{more}");
     let rest = browser.get(&blobby, &more).await;
     assert_eq!(rest.status, StatusCode::OK);
     assert!(!rest.body.contains("a.wav"));
     assert!(link_to(&rest.body, "More files").is_none());
     let takes = link_to(&rest.body, "takes/").unwrap();
-    assert_eq!(takes, "/stores/sme/takes");
+    assert_eq!(takes, format!("/stores/{sme}/takes"));
 
     let folder = browser.get(&blobby, &takes).await;
     assert_eq!(folder.status, StatusCode::OK);
-    assert!(folder.body.contains("<title>takes in sme · blobby</title>"));
-    assert_eq!(link_to(&folder.body, "sme").as_deref(), Some("/stores/sme"));
     assert!(
         folder
             .body
-            .contains(r#"href="/stores/sme/takes" aria-label="takes" aria-current="page""#),
+            .contains(&format!("<title>takes in {sme} · blobby</title>"))
+    );
+    assert_eq!(link_to(&folder.body, &sme), Some(format!("/stores/{sme}")));
+    assert!(
+        folder.body.contains(&format!(
+            r#"href="/stores/{sme}/takes" aria-label="takes" aria-current="page""#
+        )),
         "the folder's own crumb is the current page: {}",
         folder.body
     );
@@ -390,29 +543,34 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     assert_eq!(folder.body.matches(r#"aria-current="page""#).count(), 1);
     assert_eq!(
         link_to(&folder.body, "2026/").as_deref(),
-        Some("/stores/sme/takes/2026")
+        Some(format!("/stores/{sme}/takes/2026").as_str())
     );
     assert!(link_to(&folder.body, "two.wav").is_some());
     assert!(folder.body.contains(">2.9 KiB<"), "{}", folder.body);
 
-    let deeper = browser.get(&blobby, "/stores/sme/takes/2026/").await;
+    let deeper = browser
+        .get(&blobby, &format!("/stores/{sme}/takes/2026/"))
+        .await;
     assert!(link_to(&deeper.body, "one.wav").is_some());
     assert_eq!(
         link_to(&deeper.body, "takes").as_deref(),
-        Some("/stores/sme/takes")
+        Some(format!("/stores/{sme}/takes").as_str())
     );
 
+    let missing = support::store_name("sma");
     for (path, status) in [
-        ("/stores/smj", StatusCode::FORBIDDEN),
-        ("/stores/sma", StatusCode::NOT_FOUND),
-        ("/stores/NOT-A-STORE", StatusCode::NOT_FOUND),
-        ("/stores/sme/nothing", StatusCode::NOT_FOUND),
-        ("/stores/sme/a%5Cb", StatusCode::BAD_REQUEST),
+        (format!("/stores/{missing}"), StatusCode::NOT_FOUND),
+        ("/stores/NOT-A-STORE".to_owned(), StatusCode::NOT_FOUND),
+        (format!("/stores/{sme}/nothing"), StatusCode::NOT_FOUND),
+        (format!("/stores/{sme}/a%5Cb"), StatusCode::BAD_REQUEST),
     ] {
-        let page = browser.get(&blobby, path).await;
+        let page = browser.get(&blobby, &path).await;
         assert_eq!(page.status, status, "{path}");
         assert!(page.body.starts_with("<!DOCTYPE html>"), "{path}");
     }
+    let outsider = signed_in_elsewhere().await;
+    let page = outsider.get(&blobby, &format!("/stores/{sme}")).await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
     let shown = [&top.body, &rest.body, &folder.body, &deeper.body];
     assert!(
         shown.iter().all(|body| !body.contains("sig=")),
@@ -420,35 +578,33 @@ async fn stores_are_browsed_a_folder_at_a_time() {
     );
 }
 
-// [spec:blobby:req:web.playback+1/test]
+// [spec:blobby:req:web.playback+2/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn recordings_play_through_one_audited_blob_link() {
     let blobby = blobby().await;
+    let sme = blobby.sme.to_string();
     let take = BlobPath::parse("takes/čállin 1.wav").unwrap();
     blobby.put(&take, b"RIFF take").await;
     blobby
         .put(&BlobPath::parse("takes/notes.txt").unwrap(), b"notes")
         .await;
-    let address = "/files/sme/takes/%C4%8D%C3%A1llin%201.wav";
+    let address = format!("/files/{sme}/takes/%C4%8D%C3%A1llin%201.wav");
 
     let browser = Browser::default();
-    let page = browser.get(&blobby, address).await;
+    let page = browser.get(&blobby, &address).await;
     assert_eq!(page.status, StatusCode::SEE_OTHER);
-    assert!(
-        page.location
-            .as_deref()
-            .unwrap()
-            .starts_with("/auth/github?return_to=%2Ffiles%2Fsme%2Ftakes%2F")
-    );
+    assert!(page.location.as_deref().unwrap().starts_with(&format!(
+        "/auth/github?return_to=%2Ffiles%2F{sme}%2Ftakes%2F"
+    )));
 
     let user = github_user();
     browser.sign_in(&blobby, &user).await;
-    let listing = browser.get(&blobby, "/stores/sme/takes").await;
+    let listing = browser.get(&blobby, &format!("/stores/{sme}/takes")).await;
     assert_eq!(listing.status, StatusCode::OK);
     assert_eq!(
         link_to(&listing.body, "čállin 1.wav").as_deref(),
-        Some(address)
+        Some(address.as_str())
     );
     let player = format!(r#"controls=true preload="none" src="{address}">"#);
     assert!(listing.body.contains(&player), "{}", listing.body);
@@ -458,7 +614,7 @@ async fn recordings_play_through_one_audited_blob_link() {
         "only audio plays"
     );
 
-    let played = browser.get(&blobby, address).await;
+    let played = browser.get(&blobby, &address).await;
     assert_eq!(played.status, StatusCode::SEE_OTHER, "{}", played.body);
     let link = Url::parse(played.location.as_deref().unwrap()).unwrap();
     let pairs: HashMap<String, String> = link.query_pairs().into_owned().collect();
@@ -470,19 +626,22 @@ async fn recordings_play_through_one_audited_blob_link() {
         blobby.audited(&user.login).await,
         [
             row("login", None, None),
-            row("read_link", Some("sme"), Some("takes/čállin 1.wav"))
+            row("read_link", Some(&sme), Some("takes/čállin 1.wav"))
         ]
     );
 
-    let page = browser.get(&blobby, "/files/smj/a.wav").await;
+    let outsider = signed_in_elsewhere().await;
+    let page = outsider.get(&blobby, &address).await;
     assert_eq!(page.status, StatusCode::FORBIDDEN);
-    let page = browser.get(&blobby, "/files/sme/a%5Cb.wav").await;
+    let page = browser
+        .get(&blobby, &format!("/files/{sme}/a%5Cb.wav"))
+        .await;
     assert_eq!(page.status, StatusCode::BAD_REQUEST);
 
     let unreachable = pgorm::connect("postgresql://blobby@127.0.0.1:1/blobby".parse().unwrap());
     let unaudited = blobby_auditing_to(unreachable).await;
-    unaudited.teams.join("speech-sme", &user.login);
-    let page = browser.get(&unaudited, address).await;
+    unaudited.teams.join(ACCESS_TEAM, &user.login);
+    let page = browser.get(&unaudited, &address).await;
     assert_eq!(
         page.status,
         StatusCode::SERVICE_UNAVAILABLE,

@@ -70,3 +70,20 @@ fn dry_runs_need_no_session_or_server() {
         String::from_utf8_lossy(&quiet.stderr)
     );
 }
+
+// [spec:blobby:req:cli.store.create/test]
+#[test]
+fn store_names_are_refused_before_signing_in() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [["store", "create", "se"], ["store", "remove", "Sme"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_blobby"))
+            .env("BLOBBY_CONFIG_DIR", dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("3 to 32"), "{stderr}");
+        assert!(!stderr.contains("not signed in"), "{stderr}");
+    }
+}

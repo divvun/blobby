@@ -6,7 +6,7 @@ use std::{
 
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
-const MIN_STORE_BYTES: usize = 2;
+const MIN_STORE_BYTES: usize = 3;
 const MAX_STORE_BYTES: usize = 32;
 const MAX_SEGMENTS: usize = 64;
 const MAX_SEGMENT_BYTES: usize = 255;
@@ -16,7 +16,7 @@ const MAX_PATH_BYTES: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
     #[error(
-        "a store name is 2 to 32 lowercase ASCII letters, digits, and single hyphens, starting with a letter"
+        "a store name is 3 to 32 lowercase ASCII letters, digits, and single hyphens, starting with a letter"
     )]
     Store,
     #[error(
@@ -31,7 +31,7 @@ pub enum NameError {
 pub struct StoreName(String);
 
 impl StoreName {
-    // [spec:blobby:syn:names.store]
+    // [spec:blobby:syn:names.store+1]
     pub fn parse(value: &str) -> Result<Self, NameError> {
         let bytes = value.as_bytes();
         let well_formed = (MIN_STORE_BYTES..=MAX_STORE_BYTES).contains(&bytes.len())
@@ -167,21 +167,23 @@ mod tests {
     use super::*;
 
     /// Store names `StoreName::parse` must accept.
-    // [spec:blobby:syn:names.store/test]
+    // [spec:blobby:syn:names.store+1/test]
     const STORES_ACCEPTED: &[&str] = &[
         "sme",
         "smj",
-        "se",
         "sma-x-test",
-        "z9",
+        "z99",
         "abcdefghijklmnopqrstuvwxyz012345",
     ];
 
     /// Near misses `StoreName::parse` must reject.
-    // [spec:blobby:syn:names.store/test]
+    // [spec:blobby:syn:names.store+1/test]
     const STORES_REJECTED: &[&str] = &[
         "",
         "s",
+        "se",
+        "z9",
+        "$logs",
         "Sme",
         "9sme",
         "-sme",
@@ -223,7 +225,7 @@ mod tests {
     ];
 
     // [spec:blobby:def:names/test]
-    // [spec:blobby:syn:names.store/test]
+    // [spec:blobby:syn:names.store+1/test]
     #[test]
     fn store_corpus() {
         for name in STORES_ACCEPTED {

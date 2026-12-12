@@ -11,12 +11,12 @@ use blobby_cli::{
     transfer::download,
     upload::upload,
 };
-use blobby_core::{Blake3Hash, BlobPath, StoreName, api::ErrorCode};
+use blobby_core::{Blake3Hash, BlobPath, api::ErrorCode};
 use jiff::{SignedDuration, Timestamp};
 use secrecy::SecretString;
 use support::{
     github_user,
-    server::{Blobby, blobby, row},
+    server::{ACCESS_TEAM, ADMIN_TEAM, Blobby, blobby, row},
 };
 use tempfile::TempDir;
 use trapezia::github::GitHubUser;
@@ -50,10 +50,6 @@ impl Cli {
     }
 }
 
-fn name(store: &str) -> StoreName {
-    StoreName::parse(store).unwrap()
-}
-
 fn path(path: &str) -> BlobPath {
     BlobPath::parse(path).unwrap()
 }
@@ -77,12 +73,12 @@ async fn tokens_print_a_working_read_link() {
     let blobby = blobby().await;
     blobby.put(&path("takes/one.wav"), b"RIFF").await;
     let user = github_user();
-    let cli = Cli::new(&blobby, "speech-sme", &user).await;
+    let cli = Cli::new(&blobby, ACCESS_TEAM, &user).await;
 
     let (mut out, mut notes) = (Vec::new(), Vec::new());
     store::token(
         &cli.signed_in,
-        &name("sme"),
+        &blobby.sme,
         LinkFormat::Url,
         &mut out,
         &mut notes,
@@ -100,19 +96,19 @@ async fn tokens_print_a_working_read_link() {
     let mut out = Vec::new();
     let refused = store::token(
         &cli.signed_in,
-        &name("smj"),
+        &support::store_name("sma"),
         LinkFormat::Url,
         &mut out,
         &mut Vec::new(),
     )
     .await;
-    assert!(refused_with(refused, ErrorCode::Forbidden));
+    assert!(refused_with(refused, ErrorCode::NotFound));
     assert!(out.is_empty());
     assert_eq!(
         blobby.audited(&user.login).await,
         [
             row("login", None, None),
-            row("read_link", Some("sme"), None)
+            row("read_link", Some(blobby.sme.as_str()), None)
         ]
     );
 }
@@ -125,10 +121,10 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
     for stored in ["a.wav", "b.wav", "c.wav"] {
         blobby.put(&path(stored), b"RIFF").await;
     }
-    let member = Cli::new(&blobby, "speech-sme", &github_user()).await;
+    let member = Cli::new(&blobby, ACCESS_TEAM, &github_user()).await;
     let refused = store::rm(
         &member.signed_in,
-        &name("sme"),
+        &blobby.sme,
         &[path("a.wav")],
         &mut report(),
     )
@@ -140,11 +136,11 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
     assert!(blobby.holds(&path("a.wav")).await);
 
     let admin = github_user();
-    let cli = Cli::new(&blobby, "speech-admins", &admin).await;
+    let cli = Cli::new(&blobby, ADMIN_TEAM, &admin).await;
     let mut notes = report();
     let stopped = store::rm(
         &cli.signed_in,
-        &name("sme"),
+        &blobby.sme,
         &[path("a.wav"), path("never.wav"), path("c.wav")],
         &mut notes,
     )
@@ -155,11 +151,11 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
     );
     assert!(!blobby.holds(&path("a.wav")).await);
     assert!(blobby.holds(&path("c.wav")).await, "deleting stopped");
-    assert_eq!(said(notes), "Deleted a.wav from sme\n");
+    assert_eq!(said(notes), format!("Deleted a.wav from {}\n", blobby.sme));
 
     store::rm(
         &cli.signed_in,
-        &name("sme"),
+        &blobby.sme,
         &[path("b.wav"), path("c.wav")],
         &mut report(),
     )
@@ -171,9 +167,9 @@ async fn rm_deletes_in_order_and_stops_when_refused() {
         blobby.audited(&admin.login).await,
         [
             row("login", None, None),
-            row("delete", Some("sme"), Some("a.wav")),
-            row("delete", Some("sme"), Some("b.wav")),
-            row("delete", Some("sme"), Some("c.wav")),
+            row("delete", Some(blobby.sme.as_str()), Some("a.wav")),
+            row("delete", Some(blobby.sme.as_str()), Some("b.wav")),
+            row("delete", Some(blobby.sme.as_str()), Some("c.wav")),
         ]
     );
 }
@@ -204,8 +200,8 @@ async fn downloads_check_hashes_and_never_replace_files() {
         .put_recording(&path("old/unhashed.wav"), b"old", None)
         .await;
     let user = github_user();
-    let cli = Cli::new(&blobby, "speech-sme", &user).await;
-    let sme = name("sme");
+    let cli = Cli::new(&blobby, ACCESS_TEAM, &user).await;
+    let sme = blobby.sme.clone();
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path();
 
@@ -303,12 +299,11 @@ async fn downloads_check_hashes_and_never_replace_files() {
     assert!(said(notes).contains("arrived with BLAKE3"));
     assert!(!to.join("bad/tampered.wav").exists());
     assert_eq!(partials_below(to), Vec::<std::path::PathBuf>::new());
-    assert!(
-        blobby
-            .audited(&user.login)
-            .await
-            .contains(&row("read_link", Some("sme"), None))
-    );
+    assert!(blobby.audited(&user.login).await.contains(&row(
+        "read_link",
+        Some(blobby.sme.as_str()),
+        None
+    )));
 }
 
 // [spec:blobby:req:cli.ls/test]
@@ -320,8 +315,8 @@ async fn ls_lists_hashes_sizes_and_paths_in_order() {
     blobby.put(&path("takes/2026/two.wav"), b"take two!").await;
     blobby.put(&path("takesmore.wav"), b"x").await;
     blobby.put_recording(&path("old.wav"), b"old", None).await;
-    let cli = Cli::new(&blobby, "speech-sme", &github_user()).await;
-    let sme = name("sme");
+    let cli = Cli::new(&blobby, ACCESS_TEAM, &github_user()).await;
+    let sme = blobby.sme.clone();
     let hash = |contents: &[u8]| Blake3Hash::of_reader(contents).unwrap();
 
     let mut out = Vec::new();
@@ -383,8 +378,8 @@ async fn uploads_record_hashes_and_never_replace_files() {
     std::fs::write(takes.join("2026/two.wav"), vec![7; 3 * 1024 * 1024]).unwrap();
     std::fs::write(takes.join(".DS_Store"), b"junk").unwrap();
     let user = github_user();
-    let cli = Cli::new(&blobby, "speech-sme", &user).await;
-    let sme = name("sme");
+    let cli = Cli::new(&blobby, ACCESS_TEAM, &user).await;
+    let sme = blobby.sme.clone();
     let batch = path("batch");
 
     let bar = indicatif::ProgressBar::hidden();
@@ -448,9 +443,10 @@ async fn uploads_record_hashes_and_never_replace_files() {
         .unwrap();
     assert_eq!(fetched, b"take one");
 
-    let refused = upload(&cli.signed_in, &name("smj"), &named, None, &mut report()).await;
+    let missing = support::store_name("sma");
+    let refused = upload(&cli.signed_in, &missing, &named, None, &mut report()).await;
     assert!(
-        matches!(&refused, Err(CliError::Client(error)) if error.code() == Some(ErrorCode::Forbidden)),
+        matches!(&refused, Err(CliError::Client(error)) if error.code() == Some(ErrorCode::NotFound)),
         "{refused:?}"
     );
     let uploads = blobby
@@ -471,8 +467,8 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
     blobby.put(&path("takes/one.wav"), b"take one").await;
     blobby.put(&path("takes/two.wav"), b"take two").await;
     blobby.put(&path("other.wav"), b"other").await;
-    let cli = Cli::new(&blobby, "speech-sme", &github_user()).await;
-    let sme = name("sme");
+    let cli = Cli::new(&blobby, ACCESS_TEAM, &github_user()).await;
+    let sme = blobby.sme.clone();
     let dir = tempfile::tempdir().unwrap();
     let pinned = dir.path().join("takes.manifest");
 
@@ -492,7 +488,7 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
     assert_eq!(
         text,
         format!(
-            "blobby-manifest 1 sme\n{} 8 takes/one.wav\n{} 8 takes/two.wav\n",
+            "blobby-manifest 1 {sme}\n{} 8 takes/one.wav\n{} 8 takes/two.wav\n",
             hash(b"take one"),
             hash(b"take two")
         )
@@ -547,7 +543,7 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
         "a file the manifest disagrees with is a conflict"
     );
 
-    std::fs::write(&altered, "blobby-manifest 1 sme\nnot a line\n").unwrap();
+    std::fs::write(&altered, format!("blobby-manifest 1 {sme}\nnot a line\n")).unwrap();
     let malformed =
         manifest::download_manifest(&cli.signed_in, &altered, &elsewhere, &mut report()).await;
     assert!(matches!(malformed, Err(CliError::Manifest(_))));
@@ -557,4 +553,45 @@ async fn manifests_pin_and_fetch_exactly_their_files() {
     let unpinnable = manifest::manifest(&cli.signed_in, &sme, &[], None, &mut out).await;
     assert!(matches!(&unpinnable, Err(CliError::Unpinnable(why)) if why.contains("old.wav")));
     assert!(out.is_empty());
+}
+
+// [spec:blobby:req:cli.store.create/test]
+// [spec:blobby:req:cli.store.remove/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn admins_manage_stores_from_the_command_line() {
+    let blobby = blobby().await;
+    let admin = Cli::new(&blobby, ADMIN_TEAM, &github_user()).await;
+    let member = Cli::new(&blobby, ACCESS_TEAM, &github_user()).await;
+    let sma = support::store_name("sma");
+
+    let refused = store::create(&member.signed_in, &sma, &mut Vec::new()).await;
+    assert!(refused_with(refused, ErrorCode::Forbidden));
+    let mut notes = Vec::new();
+    store::create(&admin.signed_in, &sma, &mut notes)
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        format!("Created the store {sma}\n")
+    );
+    let again = store::create(&admin.signed_in, &sma, &mut Vec::new()).await;
+    assert!(refused_with(again, ErrorCode::Conflict));
+
+    blobby.put(&path("a.wav"), b"RIFF").await;
+    let full = store::remove(&admin.signed_in, &blobby.sme, &mut Vec::new()).await;
+    assert!(
+        matches!(&full, Err(CliError::StoreNotEmpty(store)) if *store == blobby.sme),
+        "{full:?}"
+    );
+    let mut notes = Vec::new();
+    store::remove(&admin.signed_in, &sma, &mut notes)
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        format!("Removed the store {sma}\n")
+    );
+    let gone = store::remove(&admin.signed_in, &sma, &mut Vec::new()).await;
+    assert!(refused_with(gone, ErrorCode::NotFound));
 }

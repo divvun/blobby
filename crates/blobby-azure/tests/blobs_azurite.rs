@@ -227,7 +227,7 @@ async fn downloads_catch_contents_that_mismatch_their_hash() {
 // [spec:blobby:req:storage.blobs.list/test]
 // [spec:blobby:req:storage.blobs.list-level/test]
 // [spec:blobby:req:storage.blobs.delete/test]
-// [spec:blobby:def:storage.blobs/test]
+// [spec:blobby:def:storage.blobs+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn listings_follow_pages_and_prefixes_and_deletes_remove() {
@@ -476,4 +476,41 @@ async fn progress_counts_every_byte_moved() {
             .unwrap();
         assert_eq!(received, large, "{name} arrived whole");
     }
+}
+
+// [spec:blobby:req:storage.blobs.containers/test]
+// [spec:blobby:req:storage.blobs.create-container/test]
+// [spec:blobby:req:storage.blobs.delete-container/test]
+// [spec:blobby:req:storage.sas.container-listing/test]
+// [spec:blobby:req:storage.sas.container-deletion/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn containers_are_listed_and_created_and_deleted_once() {
+    let store = store().await;
+    let blobs = Blobs::default().with_page_size(1);
+    let listing = store.account.container_listing_link();
+    let names = blobs.containers(&listing).await.unwrap();
+    assert!(names.len() > 1, "listed only {names:?}");
+    assert!(names.contains(&store.container.as_str().to_owned()));
+
+    let creation = store.account.container_creation_link(&store.container);
+    assert!(!blobs.create_container(&creation).await.unwrap());
+
+    let deletion = store.account.container_deletion_link(&store.container);
+    assert!(blobs.delete_container(&deletion).await.unwrap());
+    assert!(!blobs.delete_container(&deletion).await.unwrap());
+    let names = blobs.containers(&listing).await.unwrap();
+    assert!(!names.contains(&store.container.as_str().to_owned()));
+
+    let fresh = ContainerName::parse(&format!("{}-new", store.container.as_str())).unwrap();
+    let creation = store.account.container_creation_link(&fresh);
+    assert!(blobs.create_container(&creation).await.unwrap());
+    assert!(!blobs.create_container(&creation).await.unwrap());
+    assert!(
+        blobs
+            .containers(&listing)
+            .await
+            .unwrap()
+            .contains(&fresh.as_str().to_owned())
+    );
 }

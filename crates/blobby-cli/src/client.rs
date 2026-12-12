@@ -1,8 +1,8 @@
 use blobby_core::{
     BlobPath, StoreName,
     api::{
-        ApiError, Endpoints, ErrorCode, LinkResponse, ServerInfo, SessionRequest, SessionResponse,
-        UploadRequest,
+        ApiError, CreateStoreRequest, Endpoints, ErrorCode, LinkResponse, ServerInfo,
+        SessionRequest, SessionResponse, StoreAccess, UploadRequest,
     },
 };
 use reqwest::{RequestBuilder, StatusCode};
@@ -110,6 +110,22 @@ impl Client {
     // [spec:blobby:req:cli.rm]
     pub async fn delete(&self, store: &StoreName, path: &BlobPath) -> Result<(), ClientError> {
         self.send(self.http.delete(self.endpoints.file(store, path)))
+            .await
+            .map(drop)
+    }
+
+    // [spec:blobby:req:cli.store.create]
+    pub async fn create_store(&self, store: &StoreName) -> Result<StoreAccess, ClientError> {
+        let request = CreateStoreRequest {
+            store: store.clone(),
+        };
+        self.json(self.http.post(self.endpoints.stores()).json(&request))
+            .await
+    }
+
+    // [spec:blobby:req:cli.store.remove]
+    pub async fn remove_store(&self, store: &StoreName) -> Result<(), ClientError> {
+        self.send(self.http.delete(self.endpoints.store(store)))
             .await
             .map(drop)
     }

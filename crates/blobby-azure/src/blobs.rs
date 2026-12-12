@@ -16,7 +16,7 @@ const BLOCKS_IN_FLIGHT: usize = 4;
 const HASH_HEADER: &str = "x-ms-meta-blake3";
 const PROGRESS_PIECE: usize = 64 * 1024;
 
-// [spec:blobby:def:storage.blobs]
+// [spec:blobby:def:storage.blobs+1]
 #[derive(Debug, thiserror::Error)]
 pub enum BlobError {
     #[error("could not reach storage: {0}")]
@@ -44,14 +44,14 @@ pub enum BlobError {
 }
 
 /// Drops the URL, whose query holds the link's signature.
-// [spec:blobby:def:storage.blobs]
+// [spec:blobby:def:storage.blobs+1]
 impl From<reqwest::Error> for BlobError {
     fn from(error: reqwest::Error) -> Self {
         BlobError::Request(error.without_url())
     }
 }
 
-// [spec:blobby:def:storage.blobs]
+// [spec:blobby:def:storage.blobs+1]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlobInfo {
     pub name: String,
@@ -70,7 +70,7 @@ pub struct Level {
 }
 
 /// What `Blobs::download` received: `verified` says the blob's metadata confirmed the hash.
-// [spec:blobby:def:storage.blobs]
+// [spec:blobby:def:storage.blobs+1]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Download {
     pub size: u64,
@@ -137,22 +137,29 @@ fn block_list(blocks: u64) -> String {
     body
 }
 
-// [spec:blobby:req:storage.blobs.list]
-// [spec:blobby:req:storage.blobs.list-level]
-fn parse_listing(xml: &str) -> Result<Level, BlobError> {
+/// An element of a listing opening, or closing with its parent and its text.
+enum Xml<'a> {
+    Open(&'a str),
+    Close {
+        parent: Option<&'a str>,
+        element: &'a str,
+        text: String,
+    },
+}
+
+/// Reads `xml`, telling `on_event` each element that opens and closes, entities resolved.
+fn walk_xml(
+    xml: &str,
+    mut on_event: impl FnMut(Xml<'_>) -> Result<(), BlobError>,
+) -> Result<(), BlobError> {
     let mut reader = Reader::from_str(xml);
     let mut path: Vec<String> = Vec::new();
     let mut text = String::new();
-    let mut level = Level::default();
-    let mut current: Option<(String, Option<u64>, Option<Blake3Hash>)> = None;
     loop {
         match reader.read_event().map_err(|_| BlobError::Listing)? {
             Event::Start(element) => {
-                let name = element.name().as_ref().to_owned();
-                if name == "Blob" {
-                    current = Some((String::new(), None, None));
-                }
-                path.push(name);
+                on_event(Xml::Open(element.name().as_ref()))?;
+                path.push(element.name().as_ref().to_owned());
                 text.clear();
             }
             Event::Text(content) => {
@@ -171,45 +178,90 @@ fn parse_listing(xml: &str) -> Result<Level, BlobError> {
             }
             Event::End(_) => {
                 let element = path.pop().ok_or(BlobError::Listing)?;
-                let parent = path.last().map(String::as_str);
-                match (parent, element.as_str(), current.as_mut()) {
-                    (Some("Blob"), "Name", Some(blob)) => blob.0 = std::mem::take(&mut text),
-                    (Some("Properties"), "Content-Length", Some(blob)) => {
-                        blob.1 = Some(text.trim().parse().map_err(|_| BlobError::Listing)?);
-                    }
-                    (Some("Metadata"), "blake3", Some(blob)) => {
-                        blob.2 = Blake3Hash::parse(&text).ok()
-                    }
-                    (_, "Blob", Some(_)) => {
-                        let (name, size, blake3) = current.take().expect("matched Some");
-                        level.blobs.push(BlobInfo {
-                            name,
-                            size: size.ok_or(BlobError::Listing)?,
-                            blake3,
-                        });
-                    }
-                    (Some("BlobPrefix"), "Name", _) => {
-                        level.prefixes.push(std::mem::take(&mut text));
-                    }
-                    (Some("EnumerationResults"), "NextMarker", _) if !text.is_empty() => {
-                        level.next_marker = Some(std::mem::take(&mut text));
-                    }
-                    _ => {}
-                }
-                text.clear();
+                on_event(Xml::Close {
+                    parent: path.last().map(String::as_str),
+                    element: &element,
+                    text: std::mem::take(&mut text),
+                })?;
             }
-            Event::Eof => break,
+            Event::Eof => return Ok(()),
             _ => {}
         }
     }
+}
+
+// [spec:blobby:req:storage.blobs.list]
+// [spec:blobby:req:storage.blobs.list-level]
+fn parse_listing(xml: &str) -> Result<Level, BlobError> {
+    let mut level = Level::default();
+    let mut current: Option<(String, Option<u64>, Option<Blake3Hash>)> = None;
+    walk_xml(xml, |event| {
+        let Xml::Close {
+            parent,
+            element,
+            text,
+        } = event
+        else {
+            if matches!(event, Xml::Open("Blob")) {
+                current = Some((String::new(), None, None));
+            }
+            return Ok(());
+        };
+        match (parent, element, current.as_mut()) {
+            (Some("Blob"), "Name", Some(blob)) => blob.0 = text,
+            (Some("Properties"), "Content-Length", Some(blob)) => {
+                blob.1 = Some(text.trim().parse().map_err(|_| BlobError::Listing)?);
+            }
+            (Some("Metadata"), "blake3", Some(blob)) => blob.2 = Blake3Hash::parse(&text).ok(),
+            (_, "Blob", Some(_)) => {
+                let (name, size, blake3) = current.take().expect("matched Some");
+                level.blobs.push(BlobInfo {
+                    name,
+                    size: size.ok_or(BlobError::Listing)?,
+                    blake3,
+                });
+            }
+            (Some("BlobPrefix"), "Name", _) => level.prefixes.push(text),
+            (Some("EnumerationResults"), "NextMarker", _) if !text.is_empty() => {
+                level.next_marker = Some(text);
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
     Ok(level)
+}
+
+/// One page of a container listing: the containers' names, and where the next page starts.
+// [spec:blobby:req:storage.blobs.containers]
+fn parse_containers(xml: &str) -> Result<(Vec<String>, Option<String>), BlobError> {
+    let mut names = Vec::new();
+    let mut next_marker = None;
+    walk_xml(xml, |event| {
+        if let Xml::Close {
+            parent,
+            element,
+            text,
+        } = event
+        {
+            match (parent, element) {
+                (Some("Container"), "Name") => names.push(text),
+                (Some("EnumerationResults"), "NextMarker") if !text.is_empty() => {
+                    next_marker = Some(text);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    })?;
+    Ok((names, next_marker))
 }
 
 /// Told how many more bytes storage accepted or sent.
 // [spec:blobby:req:storage.blobs.progress+1]
 pub type Progress = Arc<dyn Fn(u64) + Send + Sync>;
 
-// [spec:blobby:def:storage.blobs]
+// [spec:blobby:def:storage.blobs+1]
 #[derive(Clone)]
 pub struct Blobs {
     http: Client,
@@ -535,6 +587,63 @@ impl Blobs {
             _ => Err(refused(&response, format!("deleting {path}"))),
         }
     }
+
+    // [spec:blobby:req:storage.blobs.containers]
+    pub async fn containers(&self, listing_link: &Url) -> Result<Vec<String>, BlobError> {
+        let mut containers = Vec::new();
+        let mut marker: Option<String> = None;
+        loop {
+            let mut url = listing_link.clone();
+            {
+                let mut query = url.query_pairs_mut();
+                if let Some(page_size) = self.page_size {
+                    query.append_pair("maxresults", &page_size.to_string());
+                }
+                if let Some(marker) = &marker {
+                    query.append_pair("marker", marker);
+                }
+            }
+            let response = self.request(reqwest::Method::GET, url).send().await?;
+            if response.status() != StatusCode::OK {
+                return Err(refused(&response, "listing the containers".to_owned()));
+            }
+            let (names, next_marker) = parse_containers(&response.text().await?)?;
+            containers.extend(names);
+            match next_marker {
+                Some(next) => marker = Some(next),
+                None => return Ok(containers),
+            }
+        }
+    }
+
+    /// Creates the container `creation_link` names: `false` when it already exists.
+    // [spec:blobby:req:storage.blobs.create-container]
+    pub async fn create_container(&self, creation_link: &Url) -> Result<bool, BlobError> {
+        let response = self
+            .request(reqwest::Method::PUT, creation_link.clone())
+            .header(reqwest::header::CONTENT_LENGTH, 0)
+            .send()
+            .await?;
+        match response.status() {
+            StatusCode::CREATED => Ok(true),
+            StatusCode::CONFLICT => Ok(false),
+            _ => Err(refused(&response, "creating a container".to_owned())),
+        }
+    }
+
+    /// Deletes the container `deletion_link` names: `false` when there is none.
+    // [spec:blobby:req:storage.blobs.delete-container]
+    pub async fn delete_container(&self, deletion_link: &Url) -> Result<bool, BlobError> {
+        let response = self
+            .request(reqwest::Method::DELETE, deletion_link.clone())
+            .send()
+            .await?;
+        match response.status() {
+            StatusCode::ACCEPTED => Ok(true),
+            StatusCode::NOT_FOUND => Ok(false),
+            _ => Err(refused(&response, "deleting a container".to_owned())),
+        }
+    }
 }
 
 fn hash_header(response: &Response) -> Option<Blake3Hash> {
@@ -597,6 +706,22 @@ mod tests {
         assert!(list.find(&block_id(0)).unwrap() < list.find(&block_id(1)).unwrap());
     }
 
+    // [spec:blobby:req:storage.blobs.containers/test]
+    #[test]
+    fn container_listings_parse_names_and_markers() {
+        let page = "<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ServiceEndpoint=\"https://acct.blob.core.windows.net/\"><Containers><Container><Name>sme</Name><Properties><Etag>x</Etag></Properties></Container><Container><Name>$logs</Name></Container></Containers><NextMarker>next</NextMarker></EnumerationResults>";
+        assert_eq!(
+            parse_containers(page).unwrap(),
+            (
+                vec!["sme".to_owned(), "$logs".to_owned()],
+                Some("next".to_owned())
+            )
+        );
+        let last = "<EnumerationResults><Containers /><NextMarker /></EnumerationResults>";
+        assert_eq!(parse_containers(last).unwrap(), (Vec::new(), None));
+        assert!(parse_containers("<EnumerationResults><Containers></Blobs>").is_err());
+    }
+
     // [spec:blobby:req:storage.blobs.list/test]
     // [spec:blobby:req:storage.blobs.list-level/test]
     #[test]
@@ -632,7 +757,7 @@ mod tests {
         assert!(parse_listing("<EnumerationResults><Blobs><Blob><Name>x</Name></Blob></Blobs></EnumerationResults>").is_err());
     }
 
-    // [spec:blobby:def:storage.blobs/test]
+    // [spec:blobby:def:storage.blobs+1/test]
     #[tokio::test]
     async fn request_errors_do_not_carry_the_signature() {
         let link = Url::parse("http://127.0.0.1:9/speech-sme?sv=2021-08-06&sig=c2VjcmV0").unwrap();

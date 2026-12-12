@@ -8,26 +8,37 @@ use std::{
 use blobby_core::{StoreName, api::StoreAccess};
 use trapezia::github::GitHubApp;
 
-use crate::config::StoreConfig;
-
 const MEMBERSHIP_TTL: Duration = Duration::from_secs(60);
 
-// [spec:blobby:def:access.permissions]
+// [spec:blobby:def:access.permissions+1]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Permissions {
     pub read: bool,
     pub upload: bool,
     pub delete: bool,
+    pub admin: bool,
 }
 
-// [spec:blobby:def:access.permissions]
+impl Permissions {
+    /// What these permissions allow in `store`, as the API reports it.
+    pub fn in_store(self, store: StoreName) -> StoreAccess {
+        StoreAccess {
+            store,
+            read: self.read,
+            upload: self.upload,
+            delete: self.delete,
+        }
+    }
+}
+
+// [spec:blobby:def:access.permissions+1]
 #[derive(Debug, thiserror::Error)]
 pub enum PermissionError {
     #[error("GitHub team membership could not be checked")]
     Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-// [spec:blobby:def:access.permissions]
+// [spec:blobby:def:access.permissions+1]
 pub trait MembershipSource: Send + Sync {
     fn is_active_member(
         &self,
@@ -37,8 +48,8 @@ pub trait MembershipSource: Send + Sync {
     ) -> impl Future<Output = Result<bool, PermissionError>> + Send;
 }
 
-// [spec:blobby:def:access.permissions]
-// [spec:blobby:req:access.rules]
+// [spec:blobby:def:access.permissions+1]
+// [spec:blobby:req:access.rules+1]
 impl MembershipSource for GitHubApp {
     async fn is_active_member(
         &self,
@@ -53,23 +64,23 @@ impl MembershipSource for GitHubApp {
     }
 }
 
-// [spec:blobby:def:access.permissions]
+// [spec:blobby:def:access.permissions+1]
 pub struct TeamPermissions<M> {
     source: M,
     org: String,
+    access_team: String,
     admin_team: String,
-    stores: Vec<StoreConfig>,
     ttl: Duration,
     cache: Mutex<HashMap<(String, String), (bool, Instant)>>,
 }
 
 impl<M: MembershipSource> TeamPermissions<M> {
-    pub fn new(source: M, org: String, admin_team: String, stores: Vec<StoreConfig>) -> Self {
+    pub fn new(source: M, org: String, access_team: String, admin_team: String) -> Self {
         Self {
             source,
             org,
+            access_team,
             admin_team,
-            stores,
             ttl: MEMBERSHIP_TTL,
             cache: Mutex::new(HashMap::new()),
         }
@@ -96,46 +107,24 @@ impl<M: MembershipSource> TeamPermissions<M> {
         Ok(member)
     }
 
-    // [spec:blobby:req:access.rules]
-    pub async fn permissions(
-        &self,
-        login: &str,
-        store: &StoreName,
-    ) -> Result<Permissions, PermissionError> {
-        let Some(config) = self.stores.iter().find(|config| &config.name == store) else {
-            return Ok(Permissions::default());
-        };
+    /// What `login` may do, the same in every store.
+    // [spec:blobby:req:access.rules+1]
+    pub async fn permissions(&self, login: &str) -> Result<Permissions, PermissionError> {
         if self.is_member(&self.admin_team, login).await? {
             return Ok(Permissions {
                 read: true,
                 upload: true,
                 delete: true,
+                admin: true,
             });
         }
-        let member = self.is_member(&config.team, login).await?;
+        let member = self.is_member(&self.access_team, login).await?;
         Ok(Permissions {
             read: member,
             upload: member,
             delete: false,
+            admin: false,
         })
-    }
-
-    /// Every configured store `login` may read, with what they may do there.
-    // [spec:blobby:req:access.rules]
-    pub async fn stores(&self, login: &str) -> Result<Vec<StoreAccess>, PermissionError> {
-        let mut stores = Vec::new();
-        for config in &self.stores {
-            let permissions = self.permissions(login, &config.name).await?;
-            if permissions.read {
-                stores.push(StoreAccess {
-                    store: config.name.clone(),
-                    read: permissions.read,
-                    upload: permissions.upload,
-                    delete: permissions.delete,
-                });
-            }
-        }
-        Ok(stores)
     }
 }
 
@@ -148,8 +137,6 @@ mod tests {
             atomic::{AtomicBool, AtomicUsize, Ordering},
         },
     };
-
-    use blobby_azure::ContainerName;
 
     use super::*;
 
@@ -196,155 +183,91 @@ mod tests {
         }
     }
 
-    fn store(name: &str) -> StoreConfig {
-        StoreConfig {
-            name: StoreName::parse(name).unwrap(),
-            container: ContainerName::parse(&format!("speech-{name}")).unwrap(),
-            team: format!("speech-{name}"),
-        }
-    }
-
     fn permissions(github: &FakeGitHub) -> TeamPermissions<FakeGitHub> {
         TeamPermissions::new(
             github.clone(),
             "giellalt".to_owned(),
-            "speech-admins".to_owned(),
-            vec![store("sme"), store("smj")],
+            "blob-access".to_owned(),
+            "blob-admins".to_owned(),
         )
     }
 
-    fn name(store: &str) -> StoreName {
-        StoreName::parse(store).unwrap()
-    }
-
-    const ALL: Permissions = Permissions {
+    const ADMIN: Permissions = Permissions {
         read: true,
         upload: true,
         delete: true,
+        admin: true,
     };
     const MEMBER: Permissions = Permissions {
         read: true,
         upload: true,
         delete: false,
+        admin: false,
     };
     const NONE: Permissions = Permissions {
         read: false,
         upload: false,
         delete: false,
+        admin: false,
     };
 
-    // [spec:blobby:def:access.permissions/test]
-    // [spec:blobby:req:access.rules/test]
+    // [spec:blobby:def:access.permissions+1/test]
+    // [spec:blobby:req:access.rules+1/test]
     #[tokio::test]
-    async fn teams_grant_their_store_and_admins_grant_everything() {
+    async fn members_read_and_upload_and_admins_do_everything() {
         let github = FakeGitHub::default();
-        github.join("speech-sme", "linguist");
-        github.join("speech-admins", "admin");
+        github.join("blob-access", "linguist");
+        github.join("blob-admins", "admin");
+        github.join("blob-access", "both");
+        github.join("blob-admins", "both");
         let permissions = permissions(&github);
 
-        assert_eq!(
-            permissions
-                .permissions("linguist", &name("sme"))
-                .await
-                .unwrap(),
-            MEMBER
-        );
-        assert_eq!(
-            permissions
-                .permissions("linguist", &name("smj"))
-                .await
-                .unwrap(),
-            NONE
-        );
-        assert_eq!(
-            permissions
-                .permissions("admin", &name("smj"))
-                .await
-                .unwrap(),
-            ALL
-        );
-        assert_eq!(
-            permissions
-                .permissions("stranger", &name("sme"))
-                .await
-                .unwrap(),
-            NONE
-        );
-        assert_eq!(
-            permissions
-                .permissions("admin", &name("sma"))
-                .await
-                .unwrap(),
-            NONE
-        );
+        assert_eq!(permissions.permissions("linguist").await.unwrap(), MEMBER);
+        assert_eq!(permissions.permissions("admin").await.unwrap(), ADMIN);
+        assert_eq!(permissions.permissions("both").await.unwrap(), ADMIN);
+        assert_eq!(permissions.permissions("stranger").await.unwrap(), NONE);
 
-        let stores = permissions.stores("linguist").await.unwrap();
-        assert_eq!(stores.len(), 1);
-        assert_eq!(stores[0].store, name("sme"));
-        assert!(stores[0].upload && !stores[0].delete);
-        assert_eq!(permissions.stores("admin").await.unwrap().len(), 2);
-        assert!(permissions.stores("stranger").await.unwrap().is_empty());
+        let sme = StoreName::parse("sme").unwrap();
+        let access = MEMBER.in_store(sme.clone());
+        assert_eq!(access.store, sme);
+        assert!(access.read && access.upload && !access.delete);
     }
 
     // [spec:blobby:req:access.cache/test]
     #[tokio::test]
     async fn answers_are_cached_until_they_expire() {
         let github = FakeGitHub::default();
-        github.join("speech-sme", "linguist");
+        github.join("blob-access", "linguist");
         let mut permissions = permissions(&github);
 
         for _ in 0..3 {
-            assert_eq!(
-                permissions
-                    .permissions("linguist", &name("sme"))
-                    .await
-                    .unwrap(),
-                MEMBER
-            );
+            assert_eq!(permissions.permissions("linguist").await.unwrap(), MEMBER);
         }
         assert_eq!(
             github.asked.load(Ordering::SeqCst),
             2,
-            "admin team and store team once each"
+            "admin team and access team once each"
         );
 
-        github.leave("speech-sme", "linguist");
-        assert_eq!(
-            permissions
-                .permissions("linguist", &name("sme"))
-                .await
-                .unwrap(),
-            MEMBER
-        );
+        github.leave("blob-access", "linguist");
+        assert_eq!(permissions.permissions("linguist").await.unwrap(), MEMBER);
         permissions.ttl = Duration::ZERO;
-        assert_eq!(
-            permissions
-                .permissions("linguist", &name("sme"))
-                .await
-                .unwrap(),
-            NONE
-        );
+        assert_eq!(permissions.permissions("linguist").await.unwrap(), NONE);
     }
 
     // [spec:blobby:req:access.cache/test]
     #[tokio::test]
     async fn unreachable_github_fails_closed_without_caching() {
         let github = FakeGitHub::default();
-        github.join("speech-sme", "linguist");
+        github.join("blob-access", "linguist");
         let permissions = permissions(&github);
 
         github.down.store(true, Ordering::SeqCst);
         assert!(matches!(
-            permissions.permissions("linguist", &name("sme")).await,
+            permissions.permissions("linguist").await,
             Err(PermissionError::Unavailable(_))
         ));
         github.down.store(false, Ordering::SeqCst);
-        assert_eq!(
-            permissions
-                .permissions("linguist", &name("sme"))
-                .await
-                .unwrap(),
-            MEMBER
-        );
+        assert_eq!(permissions.permissions("linguist").await.unwrap(), MEMBER);
     }
 }

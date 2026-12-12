@@ -109,12 +109,7 @@ children (
                 id core.names
                 title "Store names and blob paths"
                 implements {
-                    main (
-                        [spec:blobby:def:names]
-                        [spec:blobby:syn:names.store]
-                        [spec:blobby:syn:names.blob-path]
-                        [spec:blobby:req:names.local-path]
-                    )
+                    main ([spec:blobby:def:names] [spec:blobby:syn:names.blob-path] [spec:blobby:req:names.local-path])
                 }
                 deps (infra.workspace)
                 log (
@@ -153,12 +148,7 @@ children (
                 id core.api
                 title "Request and response types shared by the server and the CLI"
                 implements {
-                    main (
-                        [spec:blobby:def:api]
-                        [spec:blobby:req:api.endpoints]
-                        [spec:blobby:req:api.names]
-                        [spec:blobby:req:api.redaction]
-                    )
+                    main ([spec:blobby:req:api.names] [spec:blobby:req:api.redaction])
                 }
                 deps (core.names)
                 log (
@@ -209,7 +199,6 @@ children (
                 title "Blob calls through signed links: list, read, block upload without overwrite, delete"
                 implements {
                     main (
-                        [spec:blobby:def:storage.blobs]
                         [spec:blobby:req:storage.blobs.addressing]
                         [spec:blobby:req:storage.blobs.list]
                         [spec:blobby:req:storage.blobs.content-type]
@@ -239,7 +228,7 @@ children (
                 id access.config
                 title "Server configuration: stores, teams, GitHub App, Azure, and Postgres"
                 implements {
-                    main ([spec:blobby:def:config] [spec:blobby:req:config.secrets] [spec:blobby:req:config.validation])
+                    main ([spec:blobby:req:config.secrets])
                 }
                 deps (core.names)
                 log (
@@ -256,7 +245,7 @@ children (
                 id access.login
                 title "Exchange a verified GitHub token for a blobby session"
                 implements {
-                    main ([spec:blobby:def:login] [spec:blobby:req:login.exchange] [spec:blobby:req:login.logout])
+                    main ([spec:blobby:req:login.logout])
                 }
                 deps (access.config core.api infra.docker)
                 log (
@@ -273,7 +262,7 @@ children (
                 id access.teams
                 title "Per-store permissions from live GitHub team membership"
                 implements {
-                    main ([spec:blobby:def:access.permissions] [spec:blobby:req:access.rules] [spec:blobby:req:access.cache])
+                    main ([spec:blobby:req:access.cache])
                 }
                 deps (access.config)
                 log (
@@ -297,17 +286,7 @@ children (
                 id api.links
                 title "HTTP API: info, sessions, stores, and read and upload links, with an audit record"
                 implements {
-                    main (
-                        [spec:blobby:def:http]
-                        [spec:blobby:req:http.auth]
-                        [spec:blobby:req:http.session]
-                        [spec:blobby:req:http.stores]
-                        [spec:blobby:req:http.links]
-                        [spec:blobby:req:http.uploads]
-                        [spec:blobby:req:http.audit]
-                        [spec:blobby:req:startup.database]
-                        [spec:blobby:req:startup.containers]
-                    )
+                    main ([spec:blobby:req:http.auth] [spec:blobby:req:startup.database])
                 }
                 deps (storage.sas access.login access.teams)
                 log (
@@ -323,9 +302,6 @@ children (
             {
                 id api.delete
                 title "Admin delete with an audit record"
-                implements {
-                    main ([spec:blobby:req:http.delete])
-                }
                 deps (
                     storage.blobs
                     access.login
@@ -546,13 +522,7 @@ children (
                 id web.login
                 title "Browser GitHub login and logout with a session cookie, and the home page"
                 implements {
-                    main (
-                        [spec:blobby:def:web]
-                        [spec:blobby:req:web.login.start]
-                        [spec:blobby:req:web.login.finish]
-                        [spec:blobby:req:web.logout]
-                        [spec:blobby:req:web.home]
-                    )
+                    main ([spec:blobby:def:web] [spec:blobby:req:web.login.start] [spec:blobby:req:web.logout])
                 }
                 deps (access.login api.links)
                 log (
@@ -603,9 +573,6 @@ children (
                 id web.paths
                 title "Folders and files in the URL path, so only the current page is marked current"
                 kind @fix
-                implements {
-                    main ([spec:blobby:req:web.browse] [spec:blobby:req:web.playback])
-                }
                 deps (web.browse web.playback)
                 log (
                     {
@@ -639,6 +606,86 @@ children (
                 title "Tables whose columns line up and whose corners stay round: re-export ndesign with its shared table grid and clipping Table"
                 kind @fix
                 deps (web.dashboard)
+            }
+        )
+    }
+
+    {
+        id stores
+        title "Stores are the storage account's containers, open to two GitHub teams"
+        kind @feat
+        children (
+            {
+                id stores.listing
+                title "List the account's containers as stores, through a link that only lists, with store names of 3 to 32 bytes"
+                implements {
+                    main (
+                        [spec:blobby:syn:names.store+1]
+                        [spec:blobby:req:storage.sas.container-listing]
+                        [spec:blobby:def:storage.blobs+1]
+                        [spec:blobby:req:storage.blobs.containers]
+                        [spec:blobby:def:stores]
+                        [spec:blobby:req:stores.listing]
+                    )
+                }
+            }
+
+            {
+                id stores.teams
+                title "One access team reads and uploads in every store and the admin team also deletes; no store list in the config"
+                implements {
+                    main (
+                        [spec:blobby:def:config+1]
+                        [spec:blobby:req:config.validation+1]
+                        [spec:blobby:def:access.permissions+1]
+                        [spec:blobby:req:access.rules+1]
+                        [spec:blobby:def:login+1]
+                        [spec:blobby:req:login.exchange+1]
+                        [spec:blobby:def:http+1]
+                        [spec:blobby:req:http.session+1]
+                        [spec:blobby:req:http.stores+1]
+                        [spec:blobby:req:http.links+1]
+                        [spec:blobby:req:http.uploads+1]
+                        [spec:blobby:req:http.delete+1]
+                        [spec:blobby:req:web.login.finish+1]
+                        [spec:blobby:req:web.browse+2]
+                        [spec:blobby:req:web.playback+2]
+                    )
+                }
+                deps (stores.listing)
+            }
+
+            {
+                id stores.create
+                title "Admins create stores through the API, `blobby store create`, and a form in the web viewer, with an audit record"
+                implements {
+                    main (
+                        [spec:blobby:def:api+2]
+                        [spec:blobby:req:api.endpoints+2]
+                        [spec:blobby:req:http.stores.create]
+                        [spec:blobby:req:http.audit+1]
+                        [spec:blobby:req:storage.blobs.create-container]
+                        [spec:blobby:req:cli.store.create]
+                        [spec:blobby:req:web.home+1]
+                        [spec:blobby:req:web.stores.create]
+                    )
+                }
+                deps (stores.teams)
+            }
+
+            {
+                id stores.remove
+                title "Admins remove an empty store through the API, `blobby store remove`, and the web viewer, with an audit record"
+                implements {
+                    main (
+                        [spec:blobby:req:storage.sas.container-deletion]
+                        [spec:blobby:req:storage.blobs.delete-container]
+                        [spec:blobby:req:http.stores.remove]
+                        [spec:blobby:req:cli.store.remove]
+                        [spec:blobby:req:web.stores.remove]
+                    )
+                }
+                deps (stores.create)
             }
         )
     }

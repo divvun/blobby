@@ -9,7 +9,7 @@ use std::{
 use blobby_cli::session::{SessionStore, StoredSession};
 use blobby_test_support::{
     github_user,
-    server::{Blobby, blobby},
+    server::{ACCESS_TEAM, Blobby, blobby},
 };
 use jiff::{SignedDuration, Timestamp};
 use secrecy::SecretString;
@@ -17,11 +17,11 @@ use tempfile::TempDir;
 
 const BIG: usize = 20 * 1024 * 1024;
 
-/// A configuration directory holding a session for a member of the `sme` team.
+/// A configuration directory holding a session for a member of the access team.
 async fn signed_in(blobby: &Blobby) -> TempDir {
     let server = blobby.listen().await;
     let user = github_user();
-    let token = blobby.session_in("speech-sme", &user).await;
+    let token = blobby.session_in(ACCESS_TEAM, &user).await;
     let config = tempfile::tempdir().unwrap();
     SessionStore::new(config.path().to_owned())
         .save(&StoredSession {
@@ -97,6 +97,7 @@ fn takes(root: &Path) -> PathBuf {
 #[ignore = "run with scripts/test_docker.sh"]
 async fn the_binary_moves_files_through_the_server() {
     let blobby = blobby().await;
+    let sme = blobby.sme.to_string();
     let config = signed_in(&blobby).await;
     let config = config.path();
     let data = tempfile::tempdir().unwrap();
@@ -105,7 +106,7 @@ async fn the_binary_moves_files_through_the_server() {
 
     let dry = run(blobby_command(
         config,
-        &["upload", "sme", takes, "--to", "batch", "--dry-run"],
+        &["upload", sme.as_str(), takes, "--to", "batch", "--dry-run"],
     ))
     .await;
     assert!(dry.status.success(), "{}", text(&dry.stderr));
@@ -114,7 +115,7 @@ async fn the_binary_moves_files_through_the_server() {
 
     let upload = run(blobby_command(
         config,
-        &["upload", "sme", takes, "--to", "batch"],
+        &["upload", sme.as_str(), takes, "--to", "batch"],
     ))
     .await;
     let stderr = text(&upload.stderr);
@@ -134,13 +135,13 @@ async fn the_binary_moves_files_through_the_server() {
 
     let again = run(blobby_command(
         config,
-        &["upload", "sme", takes, "--to", "batch", "-q"],
+        &["upload", sme.as_str(), takes, "--to", "batch", "-q"],
     ))
     .await;
     assert!(again.status.success());
     assert_eq!(text(&again.stderr), "", "quiet, and nothing failed");
 
-    let ls = run(blobby_command(config, &["ls", "sme", "batch"])).await;
+    let ls = run(blobby_command(config, &["ls", sme.as_str(), "batch"])).await;
     let listed = text(&ls.stdout);
     assert!(
         listed.contains(&format!(" {BIG} batch/takes/big.wav\n")),
@@ -153,7 +154,7 @@ async fn the_binary_moves_files_through_the_server() {
         config,
         &[
             "manifest",
-            "sme",
+            sme.as_str(),
             "batch",
             "--output",
             pinned.to_str().unwrap(),
@@ -179,7 +180,11 @@ async fn the_binary_moves_files_through_the_server() {
         b"take one"
     );
 
-    let refused = run(blobby_command(config, &["download", "sme", "nothing-here"])).await;
+    let refused = run(blobby_command(
+        config,
+        &["download", sme.as_str(), "nothing-here"],
+    ))
+    .await;
     assert!(!refused.status.success());
     assert!(text(&refused.stderr).starts_with("blobby: nothing is stored at nothing-here"));
 }
@@ -189,12 +194,13 @@ async fn the_binary_moves_files_through_the_server() {
 #[ignore = "run with scripts/test_docker.sh"]
 async fn terminals_get_a_progress_bar_that_clears() {
     let blobby = blobby().await;
+    let sme = blobby.sme.to_string();
     let config = signed_in(&blobby).await;
     let config = config.path();
     let data = tempfile::tempdir().unwrap();
     let takes = takes(data.path());
 
-    let upload = blobby_command(config, &["upload", "sme", takes.to_str().unwrap()]);
+    let upload = blobby_command(config, &["upload", sme.as_str(), takes.to_str().unwrap()]);
     let shown = run(on_a_terminal(&upload)).await;
     let transcript = text(&shown.stdout);
     assert!(shown.status.success(), "{transcript}");
@@ -220,7 +226,7 @@ async fn terminals_get_a_progress_bar_that_clears() {
         config,
         &[
             "download",
-            "sme",
+            sme.as_str(),
             "takes",
             "--to",
             fetched.to_str().unwrap(),
@@ -241,7 +247,7 @@ async fn terminals_get_a_progress_bar_that_clears() {
         config,
         &[
             "download",
-            "sme",
+            sme.as_str(),
             "takes",
             "--to",
             fetched.to_str().unwrap(),
@@ -260,7 +266,7 @@ async fn terminals_get_a_progress_bar_that_clears() {
         config,
         &[
             "download",
-            "sme",
+            sme.as_str(),
             "takes",
             "--to",
             elsewhere.to_str().unwrap(),

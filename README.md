@@ -1,8 +1,9 @@
 # blobby
 
-Storage for speech data. Each language has its own store in Azure Blob Storage. People sign in
-with GitHub, and membership of a GitHub team decides which stores they can read and upload to.
-Files are never overwritten: uploads can only create new files, and only admins can delete.
+Storage for speech data. Each language has its own store, a container in one Azure Blob Storage
+account. People sign in with GitHub. Members of the server's access team can read and upload in
+every store; members of its admin team can also delete files, and create and remove stores. Files
+are never overwritten: uploads can only create new files, and only admins can delete.
 
 Clients talk to Azure directly through short-lived links the server signs, so the server never
 handles the audio itself, and tools such as azcopy, rclone, and DVC work with the same links.
@@ -45,8 +46,8 @@ containers, with a stand-in for GitHub that approves every sign-in, so no GitHub
 account is needed. It needs Docker.
 
 ```sh
-scripts/dev.sh                    # a member of the `sme` team
-BLOBBY_DEV_ADMIN=1 scripts/dev.sh # an administrator, who may also delete
+scripts/dev.sh                    # a member of the access team
+BLOBBY_DEV_ADMIN=1 scripts/dev.sh # an administrator, who may also delete and manage stores
 ```
 
 It picks a free port and prints the address, such as `http://127.0.0.1:63783/`, with the commands
@@ -60,8 +61,8 @@ blobby login --server http://127.0.0.1:<port>
 blobby upload sme ~/recordings --to trial
 ```
 
-The stores are `sme`, which the user may use, and `smj`, which only an administrator may.
-Ctrl-C stops the server and removes the containers and everything stored in them.
+It starts with the stores `sme` and `smj`. Ctrl-C stops the server and removes the containers and
+everything stored in them.
 
 ## Signing in
 
@@ -151,6 +152,19 @@ Only members of the server's `admin_team` may delete, and every deletion is audi
 ```sh
 blobby rm sme takes/2026-01-07/broken.wav
 ```
+
+## Managing stores
+
+There is no list of stores to configure: every container in the storage account whose name is a
+store name, 3 to 32 lowercase letters, digits and single hyphens starting with a letter, is a
+store. Administrators create a store from the stores page of the web viewer, or with
+
+```sh
+blobby store create sma
+```
+
+and remove one that holds nothing, from its page or with `blobby store remove sma`. Both are
+audited.
 
 ## License
 

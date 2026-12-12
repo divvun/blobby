@@ -1,19 +1,19 @@
 //! blobby on this machine, for trying it by hand: the whole server over the PostgreSQL and Azurite
 //! that `scripts/dev.sh` starts, with a stand-in for GitHub that approves every login as one user
-//! in the `sme` team, and among the administrators when `BLOBBY_DEV_ADMIN` is `1`. Never point it
-//! at real data.
+//! in the access team, and among the administrators when `BLOBBY_DEV_ADMIN` is `1`. It makes the
+//! stores `sme` and `smj` to start with. Never point it at real data.
 
 use std::{net::SocketAddr, process::ExitCode, sync::Arc};
 
 use blobby_azure::{Account, Blobs, ContainerName};
-use blobby_core::{StoreName, api::ServerInfo};
+use blobby_core::api::ServerInfo;
 use blobby_server::{
     api::AppState,
     audit::Audit,
-    config::StoreConfig,
     login::{Login, Sessions},
     permissions::TeamPermissions,
     server, startup,
+    stores::Stores,
 };
 use blobby_test_support::{AZURITE_ACCOUNT, AZURITE_KEY, FakeTeams, FakeVerifier};
 use jiff::SignedDuration;
@@ -33,14 +33,6 @@ const TOKEN: &str = "dev-token";
 
 fn setting(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
-}
-
-fn store(name: &str) -> StoreConfig {
-    StoreConfig {
-        name: StoreName::parse(name).unwrap(),
-        container: ContainerName::parse(&format!("dev-{name}")).unwrap(),
-        team: format!("speech-{name}"),
-    }
 }
 
 /// GitHub's device flow, approving at once.
@@ -112,8 +104,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         AZURITE_KEY,
         Some(Url::parse(&std::env::var("AZURITE_BLOB_URL")?)?),
     )?;
-    let stores = vec![store("sme"), store("smj")];
-    startup::ensure_containers(&account, &stores).await?;
+    for name in ["sme", "smj"] {
+        let creation = account.container_creation_link(&ContainerName::parse(name)?);
+        Blobs::default().create_container(&creation).await?;
+    }
 
     let user = GitHubUser {
         id: GitHubUserId::new(1).unwrap(),
@@ -126,15 +120,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     verifier.issue(TOKEN, &user);
     let admin = setting("BLOBBY_DEV_ADMIN", "0") == "1";
     let teams = FakeTeams::default();
-    teams.join("speech-sme", &login);
+    teams.join("blob-access", &login);
     if admin {
-        teams.join("speech-admins", &login);
+        teams.join("blob-admins", &login);
     }
     let permissions = Arc::new(TeamPermissions::new(
         teams,
         "dev".to_owned(),
-        "speech-admins".to_owned(),
-        stores.clone(),
+        "blob-access".to_owned(),
+        "blob-admins".to_owned(),
     ));
     let sessions = Arc::new(Sessions::new(pool.clone(), "sessions"));
     let state = Arc::new(AppState {
@@ -147,7 +141,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         permissions,
         sessions,
         account,
-        stores,
+        stores: Stores::default(),
         link_lifetime: SignedDuration::from_mins(60),
         audit: Audit::new(pool),
         info: ServerInfo {
@@ -162,11 +156,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .nest("/dev/github", github(base.clone()))
         .nest("/", server::app(state));
     let who = if admin {
-        format!("{login}, an administrator, who may read, upload, and delete in `sme` and `smj`")
+        format!(
+            "{login}, an administrator, who may read, upload, and delete in every store, and \
+             create and remove stores"
+        )
     } else {
         format!(
-            "{login}, a member of the `sme` team, who may read and upload there but delete \
-             nothing and not read `smj`; set BLOBBY_DEV_ADMIN=1 to be an administrator"
+            "{login}, a member of the access team, who may read and upload in every store but \
+             delete nothing; set BLOBBY_DEV_ADMIN=1 to be an administrator"
         )
     };
     let server = base.as_str().trim_end_matches('/');

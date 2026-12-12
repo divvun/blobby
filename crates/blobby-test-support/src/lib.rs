@@ -12,6 +12,7 @@ use std::{
 };
 
 use blobby_azure::{Account, ContainerName};
+use blobby_core::StoreName;
 use blobby_server::{
     login::{BrowserLogin, LoginError, TokenVerifier},
     permissions::{MembershipSource, PermissionError},
@@ -154,6 +155,23 @@ pub fn azurite(key: &str) -> Account {
     Account::new(AZURITE_ACCOUNT, key, Some(Url::parse(&endpoint).unwrap())).unwrap()
 }
 
+/// A store name no other test uses: `prefix`, a hyphen, and a few letters and digits.
+pub fn store_name(prefix: &str) -> StoreName {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut unique = Timestamp::now().as_nanosecond().unsigned_abs() * 1000
+        + u128::from(NEXT.fetch_add(1, Ordering::Relaxed) % 1000);
+    let mut digits = Vec::new();
+    while unique > 0 {
+        digits.push(char::from_digit((unique % 36) as u32, 36).expect("below 36"));
+        unique /= 36;
+    }
+    StoreName::parse(&format!(
+        "{prefix}-{}",
+        digits.iter().rev().collect::<String>()
+    ))
+    .unwrap()
+}
+
 /// A container name no other test uses.
 pub fn container(prefix: &str) -> ContainerName {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -273,5 +291,13 @@ mod tests {
             .map(|_| container("names").as_str().to_owned())
             .collect();
         assert_eq!(containers.len(), 100);
+
+        let stores: HashSet<StoreName> = (0..2000).map(|_| store_name("sme")).collect();
+        assert_eq!(stores.len(), 2000);
+        assert!(
+            stores
+                .iter()
+                .all(|store| store.as_str().starts_with("sme-"))
+        );
     }
 }

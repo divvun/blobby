@@ -2,10 +2,7 @@ use blobby_test_support as support;
 
 use std::sync::Arc;
 
-use blobby_azure::ContainerName;
-use blobby_core::StoreName;
 use blobby_server::{
-    config::StoreConfig,
     login::{Login, LoginError, Sessions},
     permissions::TeamPermissions,
 };
@@ -35,12 +32,8 @@ fn harness() -> Harness {
     let permissions = Arc::new(TeamPermissions::new(
         teams.clone(),
         "giellalt".to_owned(),
-        "speech-admins".to_owned(),
-        vec![StoreConfig {
-            name: StoreName::parse("sme").unwrap(),
-            container: ContainerName::parse("speech-sme").unwrap(),
-            team: "speech-sme".to_owned(),
-        }],
+        "blob-access".to_owned(),
+        "blob-admins".to_owned(),
     ));
     let sessions = Arc::new(Sessions::new(pool.clone(), "sessions"));
     Harness {
@@ -60,7 +53,7 @@ fn harness() -> Harness {
 
 impl Harness {
     fn member(&self, user: &GitHubUser) {
-        self.teams.join("speech-sme", &user.login);
+        self.teams.join("blob-access", &user.login);
     }
 
     async fn users_named(&self, login: &str) -> i64 {
@@ -73,8 +66,8 @@ impl Harness {
     }
 }
 
-// [spec:blobby:def:login/test]
-// [spec:blobby:req:login.exchange/test]
+// [spec:blobby:def:login+1/test]
+// [spec:blobby:req:login.exchange+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn members_get_sessions_linked_to_github_ids() {
@@ -111,7 +104,7 @@ async fn members_get_sessions_linked_to_github_ids() {
     assert_eq!(session.data.login, user.login);
 }
 
-// [spec:blobby:req:login.exchange/test]
+// [spec:blobby:req:login.exchange+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn outsiders_and_bad_tokens_get_nothing() {
@@ -121,7 +114,7 @@ async fn outsiders_and_bad_tokens_get_nothing() {
 
     assert!(matches!(
         h.login.exchange("outsider-token").await,
-        Err(LoginError::NoStores)
+        Err(LoginError::NoAccess)
     ));
     assert_eq!(
         h.users_named(&outsider.login).await,
@@ -138,7 +131,7 @@ async fn outsiders_and_bad_tokens_get_nothing() {
     ));
 }
 
-// [spec:blobby:req:login.exchange/test]
+// [spec:blobby:req:login.exchange+1/test]
 #[tokio::test]
 #[ignore = "run with scripts/test_docker.sh"]
 async fn a_login_owned_by_another_user_is_refused() {
@@ -170,4 +163,16 @@ async fn logging_out_ends_the_session() {
 
     h.login.logout(session_id).await.unwrap();
     assert!(h.sessions.session(session_id, None).await.is_err());
+}
+
+// [spec:blobby:req:login.exchange+1/test]
+#[tokio::test]
+#[ignore = "run with scripts/test_docker.sh"]
+async fn admins_sign_in_before_there_is_any_store() {
+    let h = harness();
+    let admin = github_user();
+    h.teams.join("blob-admins", &admin.login);
+    h.verifier.issue("admin-token", &admin);
+    let response = h.login.exchange("admin-token").await.unwrap();
+    assert_eq!(response.login, admin.login);
 }
