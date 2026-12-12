@@ -6,7 +6,6 @@ COPY . .
 RUN cargo build --locked --release --bin blobby-server
 
 FROM debian:bookworm-slim
-LABEL org.opencontainers.image.source=https://github.com/divvun/blobby
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
